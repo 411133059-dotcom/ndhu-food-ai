@@ -1,0 +1,43 @@
+import { Link } from 'react-router-dom'
+import { ChevronRight, MapPin } from 'lucide-react'
+import type { StoreResult } from '../lib/engine'
+import { summarizeStore } from '../lib/storeSummary'
+import { Illustration, illusKindFor } from './Illustration'
+import { OpenBadge, StoreMeta } from './ui'
+
+export function StoreCard({ res, items }: { res: StoreResult; items: import('../types').MenuItem[] }) {
+  const { restaurant: r, state, matched } = res
+  const sum = summarizeStore(res, items)
+  return (
+    <article className="store-card">
+      <Illustration kind={illusKindFor(r, items)} />
+      <div className="sc-body">
+        <div className="sc-head">
+          <h3>
+            {/* 整張卡片可點：連結以 ::after 撐滿卡片，鍵盤焦點與螢幕閱讀器只會讀到這一個連結 */}
+            <Link to={`/stores/${r.id}`} className="sc-link">{r.name}</Link>
+          </h3>
+          <OpenBadge state={state} />
+        </div>
+        <StoreMeta r={r} />
+        <p className="sc-addr"><MapPin size={14} aria-hidden="true" />{r.address}</p>
+        <div className="sc-price">
+          {sum.range ? (
+            <p><span className="sc-label">主餐價格</span><b>NT$ {sum.range.min}{sum.range.max > sum.range.min ? `–${sum.range.max}` : ''}</b></p>
+          ) : (
+            <p className="muted small">{sum.hint}</p>
+          )}
+          {sum.featured.length > 0 && (
+            <ul className="sc-dishes" aria-label={sum.featuredAreMains ? '主餐' : '其他餐點'}>
+              {sum.featured.map((m) => <li key={m.id}><span>{m.name}</span><em>NT$ {m.priceTwd}</em></li>)}
+            </ul>
+          )}
+        </div>
+        <div className="sc-foot">
+          <span className="muted small">符合條件 {matched.length} 道・共 {res.total} 道</span>
+          <ChevronRight size={18} aria-hidden="true" />
+        </div>
+      </div>
+    </article>
+  )
+}

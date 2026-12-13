@@ -1,0 +1,85 @@
+# 部署到 GitHub Pages（免費）。網站只使用 Supabase 正式資料；缺少設定時建置會失敗，不會退回測試資料。
+# 需要的 Repository variables（Settings → Secrets and variables → Actions → Variables 分頁）：
+#   VITE_SUPABASE_URL              例如 https://<project-ref>.supabase.co
+#   VITE_SUPABASE_PUBLISHABLE_KEY  sb_publishable_...（前端公開用，不是 secret key）
+# 不要設定 VITE_AI_ENABLED：Gemini 條款確認前 AI 維持關閉，網站使用規則式推薦。
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    env:
+      SB_URL: ${{ vars.VITE_SUPABASE_URL }}
+      SB_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 檢查正式資料來源設定（不輸出任何值）
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ -n "$SB_URL" ] || fail "缺少 Repository variable VITE_SUPABASE_URL"
+          [ -n "$SB_KEY" ] || fail "缺少 Repository variable VITE_SUPABASE_PUBLISHABLE_KEY"
+          case "$SB_URL" in https://*.supabase.co) ;; *) fail "VITE_SUPABASE_URL 必須是 https://<project-ref>.supabase.co" ;; esac
+          case "$SB_KEY" in sb_publishable_*) ;; *) fail "VITE_SUPABASE_PUBLISHABLE_KEY 必須是 sb_publishable_ 開頭的 publishable key（不可用 secret 或 service_role）" ;; esac
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci
+
+      - name: 型別檢查與測試
+        run: |
+          npx tsc --noEmit
+          npx vitest run
+
+      - name: 建置（強制使用 Supabase 正式資料；AI 不啟用）
+        env:
+          VITE_DATA_SOURCE: supabase
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+        run: npm run build
+
+      - name: 檢查建置產物（不輸出任何值）
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          grep -q '/ndhu-food-ai/assets/' dist/index.html || fail "base 路徑不是 /ndhu-food-ai/"
+          grep -rqF -- "$SB_URL" dist/assets || fail "建置產物沒有帶入 Supabase 網址（可能退回測試資料）"
+          if grep -rqE 'sb_secret_[A-Za-z0-9_-]{16,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.' dist; then fail "建置產物含疑似祕密金鑰或 JWT"; fi
+          if grep -rqiE 'generativelanguage|x-goog-api-key|GEMINI_API_KEY' dist; then fail "建置產物含 Gemini 相關字串（AI 應維持關閉）"; fi
+          echo "建置產物檢查通過"
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

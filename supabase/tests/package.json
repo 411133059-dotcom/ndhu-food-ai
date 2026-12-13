@@ -1,0 +1,16 @@
+{
+  "name": "ndhu-food-supabase-tests",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "在本機以嵌入式 PostgreSQL（PGlite）驗證 migration；不連線任何真實 Supabase。",
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3"
+  },
+  "dependencies": {
+    "@electric-sql/pglite-socket": "^0.3.3"
+  }
+}

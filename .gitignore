@@ -1,0 +1,50 @@
+# 依 architecture 14 章。公開 repo：以下一律不得提交（真實資料、金鑰、連線字串、內部工作檔、含敏感資料的報告）
+
+# 相依套件與建置產物
+node_modules/
+web/dist/
+etl/.venv/
+etl/.pytest_cache/
+__pycache__/
+*.pyc
+.DS_Store
+*.log
+
+# 環境變數（只有 .env.example 範本可以提交，且只能有變數名稱）
+.env
+.env.*
+!.env.example
+
+# 真實店家資料與內部管理 Excel（只有 data/templates 的空白範本與虛構範例可提交）
+data/real/
+data/raw/
+*.xlsx
+!data/templates/*.xlsx
+~$*.xlsx
+
+# ETL 驗證／匯入報告（含店家內部資料）
+etl/out/
+
+# 內部工作檔：PoC 驗證腳本（含專案識別資訊）、待辦與暫存
+work/
+.claude/
+
+# 金鑰、憑證、連線字串、備份與傾印
+*.pem
+*.key
+*.p12
+*.pfx
+.pgpass
+pgpass.conf
+*service-account*.json
+*.dump
+*.backup
+*.bak
+supabase/.temp/
+supabase/.branches/
+supabase/functions/.env
+supabase/functions/**/.env
+.dev.vars
+
+# 本機測試用
+supabase/tests/node_modules/
