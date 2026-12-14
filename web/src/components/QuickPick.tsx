@@ -23,7 +23,7 @@ export function QuickPick({ idx, autoStart = false }: { idx: Index; autoStart?: 
     if (batch.length === 0) { setExhausted(true); setCards([]); return }
     setExhausted(false)
     setShown([...nextShown, ...batch.map((b) => b.item.id)])
-    setCards(batch.map((c) => ({ c, reasons: reasonsFor(c, cond), partySize: 1, perPerson: c.item.priceTwd as number, groupTotal: c.item.priceTwd as number })))
+    setCards(batch.map((c) => ({ c, reasons: reasonsFor(c, cond), partySize: 1, perPerson: c.cost.perPerson, groupTotal: c.cost.total })))
   }
   function start() { setStarted(true); run([], seed) }
   useEffect(() => { if (autoStart) start() }, [autoStart]) // eslint-disable-line react-hooks/exhaustive-deps

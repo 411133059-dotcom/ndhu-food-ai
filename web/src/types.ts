@@ -3,6 +3,11 @@ export type StoreType = '早餐' | '正餐' | '飲料' | '甜點' | '小吃'
 export type MenuRole = '主餐' | '飲料' | '配菜' | '甜點' | '套餐' | '其他'
 export type Tri = 'yes' | 'no' | 'unknown'
 export type DayStatus = 'open' | 'closed' | 'unknown'
+/** 計價方式：固定價格、秤重計價、現場標價、價格未提供（後兩者沒有可比較的價格，不參與預算推薦）。 */
+export type PriceMode = 'fixed' | 'by_weight' | 'on_site' | 'not_provided'
+export type PriceStatus = 'confirmed' | 'reference'
+export type PriceEvidence = 'menu_photo' | 'online_menu' | 'onsite_copy' | 'shop_provided' | 'other'
+export type MinSpendBasis = 'per_person' | 'per_table' | 'unknown'
 
 export interface Restaurant {
   id: string
@@ -20,6 +25,12 @@ export interface Restaurant {
   sourceId: string
   dataUpdatedAt: string // ISO
   isMock: boolean
+  minSpendTwd: number | null // 最低消費
+  minSpendBasis: MinSpendBasis | null
+  surchargePerPersonTwd: number | null // 必要附加費（每人，例如共鍋加收）
+  costComplete: boolean // false＝最低消費／附加費規則不完整，無法算出完整用餐成本，不參與固定預算推薦
+  diningNote: string | null // 用餐規則與特殊消費提醒（公開文字）
+  hoursSourceId: string | null // 營業時間資料來源
 }
 
 export interface MenuItem {
@@ -35,6 +46,15 @@ export interface MenuItem {
   isMeal: Tri
   vegetarian: Tri
   dishKinds: string[] // 餐點種類：飯類、麵類…
+  priceMode: PriceMode
+  weightUnitG: number | null // 秤重計價：價格對應的克數（100＝每 100 克）
+  priceEvidence: PriceEvidence | null // 價格依據（菜單照片…）
+  /** confirmed＝已確認的現行價格；reference＝只依菜單照片等來源的參考價格（不得宣稱是最新售價） */
+  priceStatus: PriceStatus
+  availWeekdays: number[] | null // 限定供應星期（ISO 1～7）；null＝每天
+  availFrom: string | null // 限定供應開始 HH:MM
+  availUntil: string | null // 限定供應結束 HH:MM；null＝供應到打烊
+  availNote: string | null // 供應時段說明（公開文字）
 }
 
 export interface Period { open: string; close: string } // HH:MM

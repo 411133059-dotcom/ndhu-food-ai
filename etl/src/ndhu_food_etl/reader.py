@@ -52,7 +52,7 @@ def read_workbook(path: Path) -> Workbook:
             continue
         ws = book[name]
         header = {str(_clean(c.value)): i for i, c in enumerate(ws[S.HEADER_ROW], start=0) if _clean(c.value) is not None}
-        missing = [c.header for c in cols if c.header not in header]
+        missing = [c.header for c in cols if c.header not in header and not c.optional]
         for m in missing:
             wb.issues.append(Issue("錯誤", "E000", name, S.HEADER_ROW, m, f"缺少欄位「{m}」（請使用官方範本，勿改動第 1 列標題）"))
         if missing:
@@ -63,7 +63,7 @@ def read_workbook(path: Path) -> Workbook:
                 first = _clean(row[0]) if row else None
                 if isinstance(first, str) and first.startswith("【"):
                     continue  # 填寫提示列
-            rec = {c.key: _clean(row[header[c.header]]) if header[c.header] < len(row) else None for c in cols}
+            rec = {c.key: _clean(row[header[c.header]]) if c.header in header and header[c.header] < len(row) else None for c in cols}
             if all(v is None for v in rec.values()):
                 continue
             rec["_row"] = r_idx

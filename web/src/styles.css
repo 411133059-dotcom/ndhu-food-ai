@@ -271,3 +271,13 @@ input:focus, textarea:focus { border-color: var(--green); }
 .skeleton-row { display: flex; gap: 10px; width: 100%; max-width: 420px; }
 .skeleton-row i { flex: 1; height: 72px; border-radius: 14px; background: linear-gradient(90deg, #efece1 25%, #f7f5ee 50%, #efece1 75%); background-size: 200% 100%; animation: shimmer 1.2s infinite; }
 @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+/* ---- P11：計價方式、用餐規則、供應時段（沿用既有色彩變數，不改整體設計）---- */
+.price small.price-sub { display: block; font-size: .72rem; color: var(--muted); font-weight: 500; text-align: right; white-space: normal; }
+.tag.warn { background: var(--amber-bg); color: var(--amber); }
+.sc-flags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.notice.rules ul { margin: 4px 0 0; padding-left: 1.1rem; list-style: disc; }
+.notice.rules li { margin: 2px 0; }
+.avail { margin: 2px 0 0; color: var(--amber); }
+.price small.price-ref, .dc-price small.price-ref { display: inline-block; margin-top: 2px; padding: 0 6px; border-radius: 6px; background: var(--amber-bg); color: var(--amber); font-size: .7rem; font-weight: 600; white-space: nowrap; }
+.price-ref-note { margin: 8px 0 4px; font-size: .86rem; }

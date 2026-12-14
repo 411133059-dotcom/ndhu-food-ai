@@ -85,8 +85,8 @@
 
   # ---------- 1. 五個公開 views ----------
   $cols = @{
-    v_restaurants   = 'restaurant_id,code,name,address,phone,store_types,cuisines,operation_confirmed_at,hours_confirmed_at,hours_is_stale,hours_all_days_known,schedule_alert,hours_note,source_id,completeness,data_updated_at'
-    v_menu_items    = 'item_id,code,restaurant_id,name,description,price_twd,price_confirmed_at,price_is_stale,role,is_meal,vegetarian,dish_kinds,source_id'
+    v_restaurants   = 'restaurant_id,code,name,address,phone,store_types,cuisines,operation_confirmed_at,hours_confirmed_at,hours_is_stale,hours_all_days_known,schedule_alert,hours_note,source_id,completeness,data_updated_at,min_spend_twd,min_spend_basis,surcharge_per_person_twd,cost_complete,dining_note,hours_source_id'
+    v_menu_items    = 'item_id,code,restaurant_id,name,description,price_twd,price_confirmed_at,price_is_stale,role,is_meal,vegetarian,dish_kinds,source_id,price_mode,weight_unit_g,price_evidence,price_status,avail_weekdays,avail_from,avail_until,avail_note'
     v_business_hours= 'restaurant_id,weekday,day_status,open_time,close_time,is_24h'
     v_sources_public= 'source_id,source_type,public_label,retrieved_on'
     v_site_meta     = 'data_updated_at,stale_days'
@@ -177,9 +177,9 @@
   $ids = @{}; foreach ($r in $dRest) { $ids[[string]$r["restaurant_id"]] = $true }
   $orphM = @($dMenu | Where-Object { -not $ids.ContainsKey([string]$_["restaurant_id"]) }); $orphH = @($dHours | Where-Object { -not $ids.ContainsKey([string]$_["restaurant_id"]) })
   Add-Result "D4" "餐點與營業時間只屬於公開店家" (($orphM.Count + $orphH.Count) -eq 0) "餐點 $($orphM.Count)／時間 $($orphH.Count) 筆孤立"
-  $withPrice = @{}; foreach ($m in $dMenu) { if ($null -ne $m["price_twd"] -and -not [bool]$m["price_is_stale"]) { $withPrice[[string]$m["restaurant_id"]] = $true } }
+  $withPrice = @{}; foreach ($m in $dMenu) { if ((@('on_site','not_provided') -contains $m["price_mode"]) -or ($null -ne $m["price_twd"] -and -not [bool]$m["price_is_stale"])) { $withPrice[[string]$m["restaurant_id"]] = $true } }
   $noPrice = @($dRest | Where-Object { -not $withPrice.ContainsKey([string]$_["restaurant_id"]) })
-  Add-Result "D5" "每間公開店家至少有一道有效價格餐點" ($noPrice.Count -eq 0) "違規 $($noPrice.Count) 間"
+  Add-Result "D5" "每間公開店家至少有一道明確計價的餐點（有效價格／現場標價／價格未提供）" ($noPrice.Count -eq 0) "違規 $($noPrice.Count) 間"
   $srcIds = @{}; foreach ($s in $dSrc) { $srcIds[[string]$s["source_id"]] = $true }
   $noSrc = @($dRest | Where-Object { $_["source_id"] -and -not $srcIds.ContainsKey([string]$_["source_id"]) })
   Add-Result "D6" "店家引用的資料來源都有公開" ($noSrc.Count -eq 0) "缺 $($noSrc.Count) 間"

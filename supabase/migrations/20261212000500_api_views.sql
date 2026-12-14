@@ -12,6 +12,10 @@ begin;
 
 set local role api_owner;
 
+-- 後續 migration（例如 6）會在這些 view 的最後追加欄位；若重跑本檔，create or replace 無法減少欄位，
+-- 所以先刪除再建立（view 沒有被其他物件依賴；權限在下方重新授予）。
+drop view if exists api.v_site_meta, api.v_sources_public, api.v_business_hours, api.v_menu_items, api.v_restaurants;
+
 create or replace view api.v_restaurants as
 with cfg as (
   select (select value::int from private.app_config where key = 'stale_days') as stale_days,

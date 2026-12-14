@@ -101,7 +101,7 @@ function recommend(s: ChatState, idx: Index, fresh: boolean) {
   }
   const cards: Card[] = batch.map((c) => ({
     c, reasons: reasonsFor(c, cond), partySize: cond.partySize,
-    perPerson: c.item.priceTwd as number, groupTotal: (c.item.priceTwd as number) * cond.partySize,
+    perPerson: c.cost.perPerson, groupTotal: c.cost.total,
   }))
   s.shown.push(...batch.map((b) => b.item.id))
   s.rounds++

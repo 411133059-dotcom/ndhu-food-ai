@@ -1,7 +1,7 @@
 // Supabase 資料串接：只讀 `api` schema 的 5 個公開 views，只使用 publishable key（sb_publishable_…）。
 // 嚴禁：secret／service_role 金鑰、寫入、讀取 private／quota。金鑰只能來自 VITE_* 環境變數，不得寫在程式碼裡。
 // 欄位白名單與 supabase/migrations/20261212000500_api_views.sql 一致（不使用 select=*）。
-import type { BusinessDay, Dataset, DayStatus, MenuItem, MenuRole, Restaurant, Source, Tri } from '../types'
+import type { BusinessDay, Dataset, DayStatus, MenuItem, MenuRole, MinSpendBasis, PriceEvidence, PriceMode, Restaurant, Source, Tri } from '../types'
 import type { DataSource } from './dataSource'
 
 export type DataErrorKind = 'config' | 'network' | 'timeout' | 'http' | 'parse'
@@ -16,9 +16,17 @@ const PAGE_SIZE = 1000 // Supabase Data API 預設單次上限；超過時以 li
 const MAX_PAGES = 30
 const TIMEOUT_MS = 15000
 
-export const VIEW_COLUMNS = {
+// P11 追加的欄位（migration 20261214000100）。資料庫尚未套用時，讀取這些欄位會得到 HTTP 400，
+// 此時自動退回舊欄位清單（見 createSupabaseDataSource），網站仍可運作，只是沒有新規則的顯示。
+const P11_RESTAURANT_COLUMNS = 'min_spend_twd,min_spend_basis,surcharge_per_person_twd,cost_complete,dining_note,hours_source_id'
+const P11_MENU_COLUMNS = 'price_mode,weight_unit_g,price_evidence,price_status,avail_weekdays,avail_from,avail_until,avail_note'
+const LEGACY_COLUMNS = {
   v_restaurants: 'restaurant_id,code,name,address,phone,store_types,cuisines,operation_confirmed_at,hours_confirmed_at,hours_is_stale,hours_all_days_known,schedule_alert,hours_note,source_id,completeness,data_updated_at',
   v_menu_items: 'item_id,code,restaurant_id,name,description,price_twd,price_confirmed_at,price_is_stale,role,is_meal,vegetarian,dish_kinds,source_id',
+} as const
+export const VIEW_COLUMNS = {
+  v_restaurants: `${LEGACY_COLUMNS.v_restaurants},${P11_RESTAURANT_COLUMNS}`,
+  v_menu_items: `${LEGACY_COLUMNS.v_menu_items},${P11_MENU_COLUMNS}`,
   v_business_hours: 'restaurant_id,weekday,day_status,open_time,close_time,is_24h',
   v_sources_public: 'source_id,source_type,public_label,retrieved_on',
   v_site_meta: 'data_updated_at,stale_days',
@@ -49,14 +57,14 @@ export function normalizeBaseUrl(url: string): string {
   return u.origin
 }
 
-async function fetchView(f: Fetcher, base: string, key: string, view: keyof typeof VIEW_COLUMNS): Promise<Row[]> {
+async function fetchView(f: Fetcher, base: string, key: string, view: keyof typeof VIEW_COLUMNS, columns: string = VIEW_COLUMNS[view]): Promise<Row[]> {
   const out: Row[] = []
   for (let page = 0; page < MAX_PAGES; page++) {
     const ctl = new AbortController()
     const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS)
     let res: Response
     try {
-      const q = `select=${VIEW_COLUMNS[view]}&order=${VIEW_ORDER[view]}&limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`
+      const q = `select=${columns}&order=${VIEW_ORDER[view]}&limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`
       res = await f(`${base}/rest/v1/${view}?${q}`, { method: 'GET', headers: { apikey: key, Accept: 'application/json', 'Accept-Profile': 'api' }, signal: ctl.signal })
     } catch (e) {
       throw e instanceof DOMException && e.name === 'AbortError' ? new DataSourceError('timeout', '連線逾時，請稍後再試') : new DataSourceError('network', '無法連線到資料服務，請檢查網路')
@@ -79,6 +87,14 @@ const str = (v: unknown): string => (v == null ? '' : String(v))
 const strOrNull = (v: unknown): string | null => (v == null || v === '' ? null : String(v))
 const strArr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : [])
 const ROLE: Record<string, MenuRole> = { main: '主餐', drink: '飲料', side: '配菜', dessert: '甜點', set_meal: '套餐', other: '其他' }
+const numOrNull = (v: unknown): number | null => (v == null || v === '' || Number.isNaN(Number(v)) ? null : Number(v))
+const PRICE_MODES = new Set(['fixed', 'by_weight', 'on_site', 'not_provided'])
+const EVIDENCE = new Set(['menu_photo', 'online_menu', 'onsite_copy', 'shop_provided', 'other'])
+const minBasis = (v: unknown): MinSpendBasis | null => (v === 'per_person' || v === 'per_table' || v === 'unknown' ? v : null)
+const weekdays = (v: unknown): number[] | null => {
+  const a = Array.isArray(v) ? v.map(Number).filter((n) => n >= 1 && n <= 7) : []
+  return a.length ? [...new Set(a)].sort() : null
+}
 const tri = (v: unknown): Tri => (v === 'yes' || v === 'no' ? v : 'unknown')
 const dayStatus = (v: unknown): DayStatus => (v === 'open' || v === 'closed' ? v : 'unknown')
 /** "11:00:00" → "11:00"；"24:00:00" → "00:00"（結束時間 ≤ 開始時間即視為跨午夜） */
@@ -97,6 +113,9 @@ export function mapDataset(raw: RawViews): Dataset {
     operationConfirmedAt: str(r.operation_confirmed_at), hoursConfirmedAt: strOrNull(r.hours_confirmed_at),
     hoursIsStale: r.hours_is_stale === true, scheduleAlert: strOrNull(r.schedule_alert), hoursNote: strOrNull(r.hours_note),
     sourceId: str(r.source_id), dataUpdatedAt: str(r.data_updated_at), isMock: false,
+    minSpendTwd: numOrNull(r.min_spend_twd), minSpendBasis: minBasis(r.min_spend_basis), surchargePerPersonTwd: numOrNull(r.surcharge_per_person_twd),
+    // 舊版資料庫（尚未套用 P11 migration）沒有此欄位時，視為完整；欄位存在但為 false 才算不完整
+    costComplete: r.cost_complete !== false, diningNote: strOrNull(r.dining_note), hoursSourceId: strOrNull(r.hours_source_id),
   }))
   const known = new Set(restaurants.map((r) => r.id))
   const menuItems: MenuItem[] = raw.menuItems.filter((m) => m.item_id && known.has(str(m.restaurant_id))).map((m) => ({
@@ -104,6 +123,10 @@ export function mapDataset(raw: RawViews): Dataset {
     priceTwd: m.price_twd == null ? null : Number(m.price_twd), priceConfirmedAt: strOrNull(m.price_confirmed_at),
     priceIsStale: m.price_is_stale === true, role: ROLE[str(m.role)] ?? '其他', isMeal: tri(m.is_meal), vegetarian: tri(m.vegetarian),
     dishKinds: strArr(m.dish_kinds),
+    priceMode: PRICE_MODES.has(str(m.price_mode)) ? (str(m.price_mode) as PriceMode) : 'fixed', weightUnitG: numOrNull(m.weight_unit_g),
+    priceEvidence: EVIDENCE.has(str(m.price_evidence)) ? (str(m.price_evidence) as PriceEvidence) : null,
+    priceStatus: m.price_status === 'reference' ? 'reference' : 'confirmed',
+    availWeekdays: weekdays(m.avail_weekdays), availFrom: hhmm(m.avail_from) || null, availUntil: hhmm(m.avail_until) || null, availNote: strOrNull(m.avail_note),
   }))
   // v_business_hours 每列一個時段；同一天可有多列（午餐、晚餐、跨午夜）。公休與未確認的日子只有一列且沒有時間。
   const days = new Map<string, BusinessDay>()
@@ -135,11 +158,20 @@ export function createSupabaseDataSource(url: string, key: string, fetcher: Fetc
       assertPublicKey(key)
       const base = normalizeBaseUrl(url)
       // 五個 view 平行讀取；任何一個失敗就整體失敗，不會顯示不完整的資料
-      const [restaurants, menuItems, hours, sources, meta] = await Promise.all([
-        fetchView(fetcher, base, key, 'v_restaurants'), fetchView(fetcher, base, key, 'v_menu_items'),
+      const readAll = (cols: { v_restaurants: string; v_menu_items: string }) => Promise.all([
+        fetchView(fetcher, base, key, 'v_restaurants', cols.v_restaurants), fetchView(fetcher, base, key, 'v_menu_items', cols.v_menu_items),
         fetchView(fetcher, base, key, 'v_business_hours'), fetchView(fetcher, base, key, 'v_sources_public'),
         fetchView(fetcher, base, key, 'v_site_meta'),
       ])
+      let result
+      try {
+        result = await readAll(VIEW_COLUMNS)
+      } catch (e) {
+        // 資料庫還沒套用 P11 migration（欄位不存在 → HTTP 400）：退回舊欄位，網站照常運作；其他錯誤照常回報
+        if (e instanceof DataSourceError && e.kind === 'http' && e.status === 400) result = await readAll(LEGACY_COLUMNS)
+        else throw e
+      }
+      const [restaurants, menuItems, hours, sources, meta] = result
       return mapDataset({ restaurants, menuItems, hours, sources, meta })
     },
   }

@@ -1,10 +1,11 @@
 import type { MenuItem } from '../types'
+import { hasFixedPrice } from './cost'
 import type { StoreResult } from './engine'
 
 export const isMain = (m: MenuItem) => m.role === '主餐' || m.role === '套餐'
 /** 有效主餐：角色為主餐或套餐，且價格已確認、未過期。 */
-export const isValidMain = (m: MenuItem) => isMain(m) && m.priceTwd !== null && !m.priceIsStale
-const hasPrice = (m: MenuItem) => m.priceTwd !== null && !m.priceIsStale
+export const isValidMain = (m: MenuItem) => isMain(m) && hasFixedPrice(m)
+const hasPrice = (m: MenuItem) => hasFixedPrice(m)
 
 export interface StoreSummary {
   featured: MenuItem[] // 卡片上展示的餐點（最多 2 道）
@@ -26,7 +27,12 @@ export function summarizeStore(res: StoreResult, allItems: MenuItem[]): StoreSum
   }
   const others = res.matched.filter(hasPrice)
   const storeHasMains = allItems.some(isMain)
-  const hint = storeHasMains
+  const nonFixed = allItems.filter((m) => m.priceMode !== 'fixed')
+  const nonFixedHint = nonFixed.some((m) => m.priceMode === 'by_weight') ? '秤重計價，價格依重量而定'
+    : nonFixed.some((m) => m.priceMode === 'on_site') ? '價格依現場標價'
+    : nonFixed.some((m) => m.priceMode === 'not_provided') ? '店家未提供價格' : null
+  const hint = others.length === 0 && nonFixedHint ? nonFixedHint
+    : storeHasMains
     ? res.matched.some(isMain) ? '主餐價格未確認或已逾期，請向店家確認' : '符合條件的餐點不是主餐'
     : '本店以飲品、甜點或配菜為主，無主餐'
   return { featured: others.slice(0, 2), featuredAreMains: false, range: null, hint }

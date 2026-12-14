@@ -28,6 +28,10 @@ TRI = {"是": "yes", "否": "no", "未確認": "unknown"}
 YESNO = {"是": True, "否": False}
 DAY_STATUS = {"營業": "open", "固定公休": "closed", "未確認": "unknown"}
 WEEKDAY = {"週一": 1, "週二": 2, "週三": 3, "週四": 4, "週五": 5, "週六": 6, "週日": 7}
+PRICE_MODE = {"固定價格": "fixed", "秤重計價": "by_weight", "現場標價": "on_site", "價格未提供": "not_provided"}
+PRICE_EVIDENCE = {"菜單照片": "menu_photo", "線上菜單": "online_menu", "現場抄錄": "onsite_copy", "店家提供": "shop_provided", "其他": "other"}
+PRICE_STATUS = {"確認價格": "confirmed", "參考價格": "reference"}
+MIN_SPEND_BASIS = {"每人": "per_person", "每桌": "per_table", "未確認": "unknown"}
 
 # 預設分類（與 supabase/migrations/…_tables.sql 的 tag_ref 種子一致）
 DEFAULT_TAGS = {
@@ -49,6 +53,7 @@ class Col:
     width: int = 16
     options: tuple[str, ...] = ()   # kind=enum 的固定選項
     ref: str = ""                   # 動態清單：分類清單欄名，或 "store_codes"／"source_codes"
+    optional: bool = False          # True＝舊版檔案沒有這一欄也能讀（欄位不存在視為空白）
 
 
 STORE_COLS = (
@@ -65,6 +70,13 @@ STORE_COLS = (
     Col("hours_note", "營業時間備註", "text", False, "【選填】寒暑假、國定假日等文字說明（會公開）", 26),
     Col("schedule_alert", "即時提醒", "text", False, "【選填】不含日期的臨時狀況（會公開）。有日期的請填「臨時異動」表", 26),
     Col("internal_note", "內部備註", "text", False, "【選填】僅管理者可見，不會公開", 24),
+    # ---- P11 新增（舊版檔案沒有這些欄位也能讀）----
+    Col("hours_source_code", "營業時間資料來源代碼", "code", False, "【選填】營業時間的來源（例：Google Maps 查閱）；會公開顯示，不得宣稱已向店家確認", 18, ref="source_codes", optional=True),
+    Col("min_spend", "最低消費（元）", "int", False, "【選填】店家規定的最低消費金額", 14, optional=True),
+    Col("min_spend_basis", "最低消費計算方式", "enum", False, "【有最低消費必填】每人／每桌／未確認", 14, tuple(MIN_SPEND_BASIS), optional=True),
+    Col("surcharge", "必要附加費（元／人）", "int", False, "【選填】每位用餐者必須另付的費用（例：共鍋加收）", 16, optional=True),
+    Col("cost_complete", "完整用餐成本已確認", "yesno", False, "【選填】預設「是」。附加費或低消規則不完整時填「否」，該店不參與固定預算推薦", 18, optional=True),
+    Col("dining_note", "用餐規則（公開）", "text", False, "【選填】低消、限時用餐、共鍋加收等給學生看的提醒；不得寫內部備註", 30, optional=True),
 )
 MENU_COLS = (
     Col("code", "餐點代碼", "code", True, "【必填】例：R001-M001", 14),
@@ -81,6 +93,15 @@ MENU_COLS = (
     Col("main_ingredients", "主要食材", "text", False, "【選填】不公開", 20),
     Col("is_active", "供應中", "yesno", False, "【選填】預設「是」；停售請填「否」（不要刪除列）", 10),
     Col("source_code", "資料來源代碼", "code", False, "【選填】", 14, ref="source_codes"),
+    # ---- P11 新增 ----
+    Col("price_mode", "計價方式", "enum", False, "【選填】固定價格（預設）／秤重計價／現場標價／價格未提供", 14, tuple(PRICE_MODE), optional=True),
+    Col("weight_unit_g", "秤重單位（克）", "int", False, "【秤重計價必填】價格對應的重量，例：100 代表每 100 克", 14, optional=True),
+    Col("price_evidence", "價格依據", "enum", False, "【選填】菜單照片／線上菜單／現場抄錄／店家提供／其他；會公開顯示", 14, tuple(PRICE_EVIDENCE), optional=True),
+    Col("price_status", "價格狀態", "enum", False, "【選填】確認價格（預設）／參考價格。參考價格＝只依菜單照片等來源、尚未確認現行售價；網站會標示為參考價格", 14, tuple(PRICE_STATUS), optional=True),
+    Col("avail_weekdays", "供應星期", "weekdays", False, "【選填】限定星期供應，例：週三、週四；留空＝每天", 16, optional=True),
+    Col("avail_from", "供應開始", "time", False, "【選填】限定時段的開始，例：10:00", 12, optional=True),
+    Col("avail_until", "供應結束", "time", False, "【選填】限定時段的結束；留空＝供應到打烊", 12, optional=True),
+    Col("avail_note", "供應說明（公開）", "text", False, "【選填】例：上午 10:00 後供應、週三週四限定", 24, optional=True),
 )
 HOURS_COLS = (
     Col("store_code", "店家代碼", "code", True, "【必填】", 12, ref="store_codes"),

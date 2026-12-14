@@ -54,12 +54,17 @@ def canon(entity: str, r: dict) -> dict:
         return dict(code=r["code"], name=_s(r["name"]), address=_s(r["address"]), phone=_s(r["phone"]), lifecycle=r["lifecycle"],
                     store_types=list(r["store_types"] or []), cuisines=list(r["cuisines"] or []),
                     operation_confirmed_at=_d(r["operation_confirmed_at"]), hours_confirmed_at=_d(r["hours_confirmed_at"]),
-                    source_code=r["source_code"], hours_note=_s(r["hours_note"]), schedule_alert=_s(r["schedule_alert"]), internal_note=_s(r["internal_note"]))
+                    source_code=r["source_code"], hours_note=_s(r["hours_note"]), schedule_alert=_s(r["schedule_alert"]), internal_note=_s(r["internal_note"]),
+                    hours_source_code=r.get("hours_source_code"), min_spend_twd=r.get("min_spend_twd"), min_spend_basis=r.get("min_spend_basis"),
+                    surcharge_per_person_twd=r.get("surcharge_per_person_twd"), cost_complete=bool(r.get("cost_complete", True)), dining_note=_s(r.get("dining_note")))
     if entity == "menu_items":
         return dict(code=r["code"], store_code=r["store_code"], name=_s(r["name"]), description=_s(r["description"]), price_twd=r["price_twd"],
                     price_confirmed_at=_d(r["price_confirmed_at"]), role=r["role"], is_meal=r["is_meal"], vegetarian=r["vegetarian"],
                     dish_kinds=list(r["dish_kinds"] or []), spicy_level=r["spicy_level"], main_ingredients=_s(r["main_ingredients"]),
-                    is_active=bool(r["is_active"]), source_code=r["source_code"])
+                    is_active=bool(r["is_active"]), source_code=r["source_code"],
+                    price_mode=r.get("price_mode") or "fixed", weight_unit_g=r.get("weight_unit_g"), price_evidence=r.get("price_evidence"), price_status=r.get("price_status") or "confirmed",
+                    avail_weekdays=sorted(r["avail_weekdays"]) if r.get("avail_weekdays") else None, avail_from=_t(r.get("avail_from")),
+                    avail_until=_t(r.get("avail_until")), avail_note=_s(r.get("avail_note")))
     if entity == "schedule_changes":
         return dict(code=r["code"], store_code=r["store_code"], start_date=_d(r["start_date"]), end_date=_d(r["end_date"]), note=_s(r["note"]))
     if entity == "business_hours":   # 單位＝一家店一天（可含多個時段）
@@ -70,6 +75,18 @@ def canon(entity: str, r: dict) -> dict:
 
 def chash(c: dict) -> str:
     return hashlib.sha256(json.dumps(c, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+# P11 新增的欄位。P11 之前匯入的列，資料庫存的雜湊是「沒有這些欄位」時算的；比對時也要認得舊格式，
+# 否則每一筆舊資料都會被誤判成「Excel 與 Dashboard 都改過」的衝突。
+P11_KEYS = {
+    "restaurants": {"hours_source_code", "min_spend_twd", "min_spend_basis", "surcharge_per_person_twd", "cost_complete", "dining_note"},
+    "menu_items": {"price_mode", "weight_unit_g", "price_evidence", "price_status", "avail_weekdays", "avail_from", "avail_until", "avail_note"},
+}
+
+
+def legacy_hash(entity: str, c: dict) -> str:
+    return chash({k: v for k, v in c.items() if k not in P11_KEYS.get(entity, ())})
 
 
 def excel_units(res: Result) -> dict[str, dict[str, dict]]:
@@ -105,12 +122,15 @@ def fetch_db(conn) -> dict[str, dict[str, dict]]:
     for r in q("select code, source_type, public_label, retrieved_on, reference, internal_note, etl_row_hash from private.data_sources"):
         out["data_sources"][r["code"]] = {"c": canon("data_sources", {**r, "retrieved_on": r["retrieved_on"]}), "stored": r["etl_row_hash"]}
     for r in q("""select r.code, r.name, r.address, r.phone, r.lifecycle, r.store_types, r.cuisines, r.operation_confirmed_at, r.hours_confirmed_at,
-                         s.code as source_code, r.hours_note, r.schedule_alert, n.note as internal_note, r.etl_row_hash
+                         s.code as source_code, r.hours_note, r.schedule_alert, n.note as internal_note, r.etl_row_hash,
+                         hs.code as hours_source_code, r.min_spend_twd, r.min_spend_basis, r.surcharge_per_person_twd, r.cost_complete, r.dining_note
                   from private.restaurants r left join private.data_sources s on s.source_id = r.source_id
+                  left join private.data_sources hs on hs.source_id = r.hours_source_id
                   left join private.admin_notes n on n.restaurant_id = r.restaurant_id"""):
         out["restaurants"][r["code"]] = {"c": canon("restaurants", r), "stored": r["etl_row_hash"]}
     for r in q("""select m.code, r.code as store_code, m.name, m.description, m.price_twd, m.price_confirmed_at, m.role, m.is_meal, m.vegetarian, m.dish_kinds,
-                         m.spicy_level, m.main_ingredients, m.is_active, s.code as source_code, m.etl_row_hash
+                         m.spicy_level, m.main_ingredients, m.is_active, s.code as source_code, m.etl_row_hash,
+                         m.price_mode, m.weight_unit_g, m.price_evidence, m.price_status, m.avail_weekdays, m.avail_from, m.avail_until, m.avail_note
                   from private.menu_items m join private.restaurants r on r.restaurant_id = m.restaurant_id
                   left join private.data_sources s on s.source_id = m.source_id"""):
         out["menu_items"][r["code"]] = {"c": canon("menu_items", r), "stored": r["etl_row_hash"]}
@@ -132,7 +152,8 @@ def fetch_db_meta(conn) -> dict[str, Any]:
     for kind, name in conn.execute("select kind, name from private.tag_ref").fetchall():
         tags.setdefault(kind, set()).add(name)
     stale = conn.execute("select value from private.app_config where key = 'stale_days'").fetchone()
-    return {"tags": tags, "stale_days": int(stale[0]) if stale else None}
+    has_p11 = conn.execute("""select count(*) from information_schema.columns where table_schema = 'private' and table_name = 'menu_items' and column_name = 'price_mode'""").fetchone()[0] > 0
+    return {"tags": tags, "stale_days": int(stale[0]) if stale else None, "p11": has_p11}
 
 
 # ------------------------------------------------------------------ 匯入計畫
@@ -195,6 +216,8 @@ def build_plan(conn, res: Result, file_name: str, file_hash: str, today: date, t
         raise ImportRefused("--on-conflict 只能是 abort、skip 或 overwrite")
     problems: list[str] = []
     meta = fetch_db_meta(conn)
+    if not meta["p11"]:
+        raise ImportRefused("資料庫尚未套用 migration 20261214000100_pricing_and_dining_rules.sql（計價方式與用餐規則欄位不存在），請先套用後再匯入。")
     if meta["stale_days"] != S.STALE_DAYS:
         problems.append(f"資料庫 stale_days={meta['stale_days']}，與 ETL 預期的 {S.STALE_DAYS} 不一致")
     used = {"store_type": {t for s in res.data.stores for t in s["store_types"]}, "cuisine": {t for s in res.data.stores for t in s["cuisines"]},
@@ -215,9 +238,9 @@ def build_plan(conn, res: Result, file_name: str, file_hash: str, today: date, t
                 actions.append(Action(e, code, "unchanged" if cur["stored"] == u["hash"] else "adopt", u["row"], hash=u["hash"],
                                       note="" if cur["stored"] == u["hash"] else "內容相同，僅補記雜湊")); continue
             fields = _diff(cur["c"], u["c"])
-            if cur["stored"] is not None and cur["stored"] == dbh:
+            if cur["stored"] is not None and cur["stored"] in (dbh, legacy_hash(e, cur["c"])):
                 actions.append(Action(e, code, "update", u["row"], fields, hash=u["hash"])); continue          # DB 沒被手動改過
-            if cur["stored"] is not None and cur["stored"] == u["hash"]:
+            if cur["stored"] is not None and cur["stored"] in (u["hash"], legacy_hash(e, u["c"])):
                 actions.append(Action(e, code, "keep", u["row"], fields, "Excel 自上次匯入未改，保留 Dashboard 的修改", u["hash"])); continue
             why = "資料庫已有此代碼但非由 ETL 建立，且內容不同" if cur["stored"] is None else "Excel 與資料庫（Dashboard）都在上次匯入後被修改"
             actions.append(Action(e, code, "conflict", u["row"], fields, why, u["hash"]))
@@ -277,29 +300,38 @@ def _write(conn, e: str, a: Action, c: dict, ex, src: dict, sto: dict) -> None:
                         on conflict (code) do update set source_type = excluded.source_type, public_label = excluded.public_label, retrieved_on = excluded.retrieved_on,
                         reference = excluded.reference, internal_note = excluded.internal_note, etl_row_hash = excluded.etl_row_hash""", {**c, "h": h})
     elif e == "restaurants":
-        p = {**c, "h": h, "sid": src.get(c["source_code"])}
+        p = {**c, "h": h, "sid": src.get(c["source_code"]), "hsid": src.get(c["hours_source_code"]) if c["hours_source_code"] else None}
         conn.execute("""insert into private.restaurants (code, name, address, phone, lifecycle, store_types, cuisines, operation_confirmed_at, hours_confirmed_at,
-                          hours_note, schedule_alert, source_id, etl_row_hash)
+                          hours_note, schedule_alert, source_id, etl_row_hash, hours_source_id, min_spend_twd, min_spend_basis, surcharge_per_person_twd,
+                          cost_complete, dining_note)
                         values (%(code)s, %(name)s, %(address)s, %(phone)s, %(lifecycle)s, %(store_types)s, %(cuisines)s, %(operation_confirmed_at)s, %(hours_confirmed_at)s,
-                          %(hours_note)s, %(schedule_alert)s, %(sid)s, %(h)s)
+                          %(hours_note)s, %(schedule_alert)s, %(sid)s, %(h)s, %(hsid)s, %(min_spend_twd)s, %(min_spend_basis)s, %(surcharge_per_person_twd)s,
+                          %(cost_complete)s, %(dining_note)s)
                         on conflict (code) do update set name = excluded.name, address = excluded.address, phone = excluded.phone, lifecycle = excluded.lifecycle,
                           store_types = excluded.store_types, cuisines = excluded.cuisines, operation_confirmed_at = excluded.operation_confirmed_at,
                           hours_confirmed_at = excluded.hours_confirmed_at, hours_note = excluded.hours_note, schedule_alert = excluded.schedule_alert,
-                          source_id = excluded.source_id, etl_row_hash = excluded.etl_row_hash""", p)
+                          source_id = excluded.source_id, etl_row_hash = excluded.etl_row_hash, hours_source_id = excluded.hours_source_id,
+                          min_spend_twd = excluded.min_spend_twd, min_spend_basis = excluded.min_spend_basis,
+                          surcharge_per_person_twd = excluded.surcharge_per_person_twd, cost_complete = excluded.cost_complete,
+                          dining_note = excluded.dining_note""", p)
         rid = conn.execute("select restaurant_id from private.restaurants where code = %s", (c["code"],)).fetchone()[0]
         conn.execute("""insert into private.admin_notes (restaurant_id, note) values (%s, %s)
                         on conflict (restaurant_id) do update set note = excluded.note""", (rid, c["internal_note"]))
     elif e == "menu_items":
         p = {**c, "h": h, "rid": sto[c["store_code"]], "sid": src.get(c["source_code"]) if c["source_code"] else None}
         conn.execute("""insert into private.menu_items (code, restaurant_id, name, description, price_twd, price_confirmed_at, role, is_meal, vegetarian, dish_kinds,
-                          spicy_level, main_ingredients, is_active, source_id, etl_row_hash)
+                          spicy_level, main_ingredients, is_active, source_id, etl_row_hash, price_mode, weight_unit_g, price_evidence, price_status,
+                          avail_weekdays, avail_from, avail_until, avail_note)
                         values (%(code)s, %(rid)s, %(name)s, %(description)s, %(price_twd)s, %(price_confirmed_at)s, %(role)s, %(is_meal)s, %(vegetarian)s, %(dish_kinds)s,
-                          %(spicy_level)s, %(main_ingredients)s, %(is_active)s, %(sid)s, %(h)s)
+                          %(spicy_level)s, %(main_ingredients)s, %(is_active)s, %(sid)s, %(h)s, %(price_mode)s, %(weight_unit_g)s, %(price_evidence)s, %(price_status)s,
+                          %(avail_weekdays)s, %(avail_from)s, %(avail_until)s, %(avail_note)s)
                         on conflict (code) do update set restaurant_id = excluded.restaurant_id, name = excluded.name, description = excluded.description,
                           price_twd = excluded.price_twd, price_confirmed_at = excluded.price_confirmed_at, role = excluded.role, is_meal = excluded.is_meal,
                           vegetarian = excluded.vegetarian, dish_kinds = excluded.dish_kinds, spicy_level = excluded.spicy_level,
                           main_ingredients = excluded.main_ingredients, is_active = excluded.is_active, source_id = excluded.source_id,
-                          etl_row_hash = excluded.etl_row_hash""", p)
+                          etl_row_hash = excluded.etl_row_hash, price_mode = excluded.price_mode, weight_unit_g = excluded.weight_unit_g,
+                          price_evidence = excluded.price_evidence, price_status = excluded.price_status, avail_weekdays = excluded.avail_weekdays, avail_from = excluded.avail_from,
+                          avail_until = excluded.avail_until, avail_note = excluded.avail_note""", p)
     elif e == "schedule_changes":
         p = {**c, "h": h, "rid": sto[c["store_code"]]}
         conn.execute("""insert into private.schedule_changes (code, restaurant_id, start_date, end_date, note, etl_row_hash)

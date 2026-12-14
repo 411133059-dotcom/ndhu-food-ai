@@ -1,7 +1,9 @@
 // 搜尋與推薦引擎（規則式；不呼叫任何外部 AI）。規則依 architecture 9.1～9.6。
 import type { Budget, Dataset, MenuItem, MenuRole, OpenState, Restaurant, StoreType } from '../types'
-import { affordable, perPersonLimit } from './budget'
-import { getOpenState, OPEN_STATE_RANK } from './hours'
+import { perPersonLimit } from './budget'
+import { budgetEligible, costFits, costOf, hasFixedPrice, type Cost } from './cost'
+import { availabilityText, getOpenState, hasAvailabilityLimit, isAvailableAt, OPEN_STATE_RANK } from './hours'
+import { isReferencePrice, PRICE_EVIDENCE_LABEL, REFERENCE_PRICE_NOTE } from './pricing'
 
 export interface At { weekday: number; minutes: number }
 
@@ -49,8 +51,10 @@ export function searchStores(idx: Index, f: SearchFilters, at: At): StoreResult[
     const storeText = [r.name, r.address, ...r.cuisines, ...r.storeTypes]
     const matched = items.filter((m) => {
       if (f.budget) {
-        // 有預算限制：價格未確認或已過期者排除（9.1 步驟 2）
-        if (m.priceTwd === null || m.priceIsStale || !affordable(m.priceTwd, f.budget, 1)) return false
+        // 有預算限制：價格未確認、已過期、非固定價格（秤重、現場標價、未提供），或店家的完整用餐成本無法確認者排除（9.1 步驟 2）
+        if (!budgetEligible(m, r)) return false
+        const cost = costOf(m, r, 1)
+        if (!cost || !costFits(cost, f.budget)) return false
       }
       if (f.dishKinds.length && !m.dishKinds.some((k) => f.dishKinds.includes(k))) return false
       if (f.vegetarianOnly && m.vegetarian !== 'yes') return false
@@ -85,7 +89,7 @@ export const defaultConditions = (): Conditions => ({
   vegetarianOnly: false, keywords: [], excludeKeywords: [], openOnly: false, occasion: null, diningMinutes: null,
 })
 
-export interface Candidate { item: MenuItem; restaurant: Restaurant; state: OpenState; score: number; tie: number }
+export interface Candidate { item: MenuItem; restaurant: Restaurant; state: OpenState; score: number; tie: number; cost: Cost }
 
 /** 確定性的雜湊（FNV-1a），用於「同分隨機」；同一個種子下結果固定，換一批才不會重複。 */
 export function hash(s: string): number {
@@ -104,9 +108,15 @@ export function candidates(idx: Index, c: Conditions, now: At, seed: number): Ca
   for (const m of idx.ds.menuItems) {
     const r = idx.byId.get(m.restaurantId)
     if (!r) continue
-    // 推薦一律不得使用價格未確認或已過期的餐點（9.1 步驟 2、3）
-    if (m.priceTwd === null || m.priceIsStale) continue
-    if (!affordable(m.priceTwd, c.budget, c.partySize)) continue
+    // 推薦一律不得使用價格未確認、已過期，或不是固定價格（秤重、現場標價、價格未提供）的餐點（9.1 步驟 2、3）
+    if (!hasFixedPrice(m)) continue
+    // 有固定預算時，完整用餐成本無法確認的店家（最低消費或附加費規則不完整）不得參與
+    if (c.budget && !budgetEligible(m, r)) continue
+    // 預算以「完整用餐成本」比較：餐點價格、最低消費、必要附加費
+    const cost = costOf(m, r, c.partySize)
+    if (!cost || !costFits(cost, c.budget)) continue
+    // 限定供應時段（星期、時間）：在指定的用餐時間點買不到的餐點不推薦
+    if (!isAvailableAt(m, at)) continue
     // 類型範圍（步驟 4）
     if (c.occasion === 'afternoon_tea') {
       if (!(m.role === '飲料' || m.role === '甜點' || r.storeTypes.includes('飲料') || r.storeTypes.includes('甜點'))) continue
@@ -125,7 +135,7 @@ export function candidates(idx: Index, c: Conditions, now: At, seed: number): Ca
     const state = idx.stateOf(r, at)
     if (c.openOnly && state !== 'OPEN_SCHEDULED') continue // 嚴格排除未確認與非營業（步驟 7）
     const score = Math.min(kwHits.length, 2) * 3 + (c.dishKinds.length ? 2 : 0) + (c.cuisines.length ? 2 : 0) + (c.storeTypes.length ? 1 : 0)
-    out.push({ item: m, restaurant: r, state, score, tie: hash(`${seed}|${m.code}`) })
+    out.push({ item: m, restaurant: r, state, score, tie: hash(`${seed}|${m.code}`), cost })
   }
   out.sort((a, b) => OPEN_STATE_RANK[b.state] - OPEN_STATE_RANK[a.state] || b.score - a.score || a.tie - b.tie)
   return out
@@ -147,11 +157,25 @@ export function pickBatch(sorted: Candidate[], shown: ReadonlySet<string>, size 
 /** 固定模板的推薦理由：只引用資料庫已確認的欄位，不加入口味、人氣等未經確認的評語。 */
 export function reasonsFor(c: Candidate, cond: Conditions): string[] {
   const rs: string[] = []
-  const price = c.item.priceTwd as number
+  const cost = c.cost
+  const price = cost.dish
+  const extra = cost.surcharge > 0 || cost.minSpendApplied
+  const ref = isReferencePrice(c.item)
+  const base = extra
+    ? `每人實付 ${cost.perPerson} 元（餐點 ${price} 元${cost.minSpendApplied ? `，未達最低消費，改以 ${cost.minSpend} 元計` : ''}${cost.surcharge > 0 ? `＋必要附加費 ${cost.surcharge} 元` : ''}）`
+    : `${ref ? '參考價格' : '價格'} ${price} 元`
   if (cond.budget) {
-    if (cond.budget.mode === 'per_person') rs.push(`價格 ${price} 元，在每人 ${cond.budget.amount} 元預算內`)
-    else rs.push(`價格 ${price} 元，${cond.partySize} 人合計 ${price * cond.partySize} 元，在總預算 ${cond.budget.amount} 元內（每人上限約 ${perPersonLimit(cond.budget, cond.partySize)} 元）`)
-  } else rs.push(`價格 ${price} 元（預算不限）`)
+    if (cond.budget.mode === 'per_person') rs.push(`${base}，在每人 ${cond.budget.amount} 元預算內`)
+    else rs.push(`${base}，${cond.partySize} 人合計 ${cost.total} 元，在總預算 ${cond.budget.amount} 元內（每人上限約 ${perPersonLimit(cond.budget, cond.partySize)} 元）`)
+  } else rs.push(extra ? `${base}（預算不限）` : `${ref ? '參考價格' : '價格'} ${price} 元（預算不限）`)
+  const r = c.restaurant
+  if (r.minSpendTwd !== null && !cost.minSpendApplied && cost.minBasis) rs.push(`此店${cost.minBasis === 'per_person' ? '每人' : '每桌'}最低消費 ${r.minSpendTwd} 元，本次已達標`)
+  if (r.minSpendTwd !== null && !cost.minBasis) rs.push(`此店最低消費 ${r.minSpendTwd} 元，計算方式未確認，實際花費可能更高`)
+  if (!r.costComplete && !cond.budget) rs.push('此店的消費規則不完整，實際花費可能高於標價')
+  if (r.diningNote) rs.push(`用餐提醒：${r.diningNote}`)
+  if (hasAvailabilityLimit(c.item)) { const t = availabilityText(c.item); if (t) rs.push(`供應時段：${t.replace(/^限定供應：/, '')}`) }
+  if (ref) rs.push(`${REFERENCE_PRICE_NOTE}${c.item.priceEvidence ? `（依${PRICE_EVIDENCE_LABEL[c.item.priceEvidence]}` : '（'}${c.item.priceConfirmedAt ? `，資料取得於 ${c.item.priceConfirmedAt}` : ''}）`)
+  else if (c.item.priceEvidence) rs.push(`價格依據：${PRICE_EVIDENCE_LABEL[c.item.priceEvidence]}${c.item.priceConfirmedAt ? `，確認於 ${c.item.priceConfirmedAt}` : ''}`)
   if (c.state === 'OPEN_SCHEDULED') rs.push('依表定時間營業中（非即時資訊）')
   else if (c.state === 'UNCONFIRMED') rs.push('營業時間未確認，出發前建議先向店家確認')
   else rs.push('目前為非營業時段')

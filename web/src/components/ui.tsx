@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { FlaskConical } from 'lucide-react'
 import type { MenuItem, OpenState, Restaurant } from '../types'
 import { OPEN_STATE_LABEL } from '../lib/hours'
+import { priceText, REFERENCE_PRICE_NOTE } from '../lib/pricing'
 import { useData } from '../state/DataContext'
 
 /** 志學食光品牌標誌：深綠底、升起的太陽（光）與一只碗（食）。 */
@@ -34,11 +35,14 @@ export function TestBanner({ compact = false }: { compact?: boolean }) {
 }
 
 export function PriceTag({ item }: { item: MenuItem }) {
-  if (item.priceTwd === null) return <span className="price unknown">價格未確認</span>
+  const p = priceText(item)
+  // 固定價格與有單價的秤重計價用主色；現場標價、價格未提供、價格未確認用灰色（沒有可比較的價格，不估價）
+  const real = item.priceTwd !== null && (item.priceMode === 'fixed' || item.priceMode === 'by_weight')
   return (
-    <span className="price">
-      NT$ {item.priceTwd}
-      {item.priceIsStale && <small className="stale" title={`價格確認日期：${item.priceConfirmedAt ?? '未知'}`}>價格可能已變動</small>}
+    <span className={real ? 'price' : 'price unknown'}>
+      {p.main}
+      {p.sub && <small className={p.sub === '參考價格' ? 'price-sub price-ref' : 'price-sub'} title={p.sub === '參考價格' ? REFERENCE_PRICE_NOTE : undefined}>{p.sub}</small>}
+      {real && item.priceIsStale && <small className="stale" title={`價格確認日期：${item.priceConfirmedAt ?? '未知'}`}>價格可能已變動</small>}
     </span>
   )
 }

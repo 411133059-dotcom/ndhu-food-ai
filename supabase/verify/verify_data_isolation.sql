@@ -51,11 +51,12 @@ checks(item, actual, expected) as (
          (select count(*) from vis v join private.restaurants p using (restaurant_id) where p.lifecycle <> 'active')::text, '0'
   union all select '公開店家營運確認日期缺漏／未來／超過 180 天 (0)',
          (select count(*) from vis v, cfg c where v.operation_confirmed_at is null or v.operation_confirmed_at > c.today or c.today - v.operation_confirmed_at > c.stale_days)::text, '0'
-  union all select '公開店家沒有任何有效價格餐點 (0)',
+  union all select '公開店家沒有任何明確計價的餐點（有效價格／現場標價／價格未提供）(0)',
          (select count(*) from vis v, cfg c where not exists (
             select 1 from private.menu_items m
-             where m.restaurant_id = v.restaurant_id and m.is_active and m.price_twd is not null
-               and m.price_confirmed_at is not null and m.price_confirmed_at <= c.today and c.today - m.price_confirmed_at <= c.stale_days))::text, '0'
+             where m.restaurant_id = v.restaurant_id and m.is_active
+               and (m.price_mode in ('on_site', 'not_provided')
+                    or (m.price_twd is not null and m.price_confirmed_at is not null and m.price_confirmed_at <= c.today and c.today - m.price_confirmed_at <= c.stale_days))))::text, '0'
   -- ② 餐點
   union all select '公開餐點都屬於公開店家 (孤立 0)',
          (select count(*) from api.v_menu_items m where m.restaurant_id not in (select restaurant_id from vis))::text, '0'

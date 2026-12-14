@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { ChevronRight, MapPin } from 'lucide-react'
 import type { StoreResult } from '../lib/engine'
+import { storeFlags } from '../lib/pricing'
 import { summarizeStore } from '../lib/storeSummary'
 import { Illustration, illusKindFor } from './Illustration'
 import { OpenBadge, StoreMeta } from './ui'
@@ -8,6 +9,7 @@ import { OpenBadge, StoreMeta } from './ui'
 export function StoreCard({ res, items }: { res: StoreResult; items: import('../types').MenuItem[] }) {
   const { restaurant: r, state, matched } = res
   const sum = summarizeStore(res, items)
+  const flags = storeFlags(r, items)
   return (
     <article className="store-card">
       <Illustration kind={illusKindFor(r, items)} />
@@ -33,6 +35,7 @@ export function StoreCard({ res, items }: { res: StoreResult; items: import('../
             </ul>
           )}
         </div>
+        {flags.length > 0 && <p className="sc-flags" aria-label="消費提醒">{flags.map((f) => <span className="tag warn" key={f}>{f}</span>)}</p>}
         <div className="sc-foot">
           <span className="muted small">符合條件 {matched.length} 道・共 {res.total} 道</span>
           <ChevronRight size={18} aria-hidden="true" />

@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { Check, MapPinned, Store, UtensilsCrossed } from 'lucide-react'
 import type { Card } from '../state/chat'
 import { mapsUrl } from '../lib/links'
+import { isReferencePrice, REFERENCE_PRICE_NOTE } from '../lib/pricing'
 import { OpenBadge, VegBadge } from './ui'
 
 export function DishCard({ card, rank }: { card: Card; rank: number }) {
@@ -17,6 +18,8 @@ export function DishCard({ card, rank }: { card: Card; rank: number }) {
         </div>
         <div className="dc-price">
           <b>NT$ {c.item.priceTwd}</b>
+          {isReferencePrice(c.item) && <small className="price-ref" title={REFERENCE_PRICE_NOTE}>參考價格</small>}
+          {c.cost.perPerson !== c.cost.dish && <small>每人實付約 NT$ {c.cost.perPerson}</small>}
           {partySize > 1 && <small>{partySize} 人各一份 NT$ {groupTotal}</small>}
         </div>
       </div>

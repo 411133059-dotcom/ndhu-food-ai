@@ -152,6 +152,7 @@ export function buildMockDataset(): Dataset {
       sourceId: 's-mock',
       dataUpdatedAt: new Date().toISOString(),
       isMock: true,
+      minSpendTwd: null, minSpendBasis: null, surchargePerPersonTwd: null, costComplete: true, diningNote: null, hoursSourceId: null,
     })
     for (let w = 1; w <= 7; w++) hours.push(daySpecToDay(id, w, s.overrides?.[w] ?? s.base))
   }
@@ -169,6 +170,7 @@ export function buildMockDataset(): Dataset {
       priceConfirmedAt: age === null ? null : daysAgo(age),
       priceIsStale: price !== null && (age === null || age > STALE_DAYS),
       role, isMeal: T(meal), vegetarian: T(veg), dishKinds: kinds,
+      priceMode: 'fixed', weightUnitG: null, priceEvidence: null, priceStatus: 'confirmed', availWeekdays: null, availFrom: null, availUntil: null, availNote: null,
     }
   })
   return {

@@ -7,7 +7,7 @@ import { buildMockDataset } from '../data/mockData'
 import { initialChat, send } from '../state/chat'
 import type { BusinessDay, Restaurant } from '../types'
 
-const R = (o: Partial<Restaurant> = {}): Restaurant => ({ id: 'x', code: 'X', name: 'x', address: '', phone: null, storeTypes: [], cuisines: [], operationConfirmedAt: '', hoursConfirmedAt: '', hoursIsStale: false, scheduleAlert: null, hoursNote: null, sourceId: '', dataUpdatedAt: '', isMock: true, ...o })
+const R = (o: Partial<Restaurant> = {}): Restaurant => ({ id: 'x', code: 'X', name: 'x', address: '', phone: null, storeTypes: [], cuisines: [], operationConfirmedAt: '', hoursConfirmedAt: '', hoursIsStale: false, scheduleAlert: null, hoursNote: null, sourceId: '', dataUpdatedAt: '', isMock: true, minSpendTwd: null, minSpendBasis: null, surchargePerPersonTwd: null, costComplete: true, diningNote: null, hoursSourceId: null, ...o })
 const day = (w: number, spec: Partial<BusinessDay>): BusinessDay => ({ restaurantId: 'x', weekday: w, dayStatus: 'open', periods: [], is24h: false, ...spec })
 const week = (f: (w: number) => Partial<BusinessDay>) => [1, 2, 3, 4, 5, 6, 7].map((w) => day(w, f(w)))
 const m = (h: number, mi = 0) => h * 60 + mi

@@ -13,8 +13,8 @@ const migrations = readdirSync(migDir).filter((f) => f.endsWith('.sql')).sort()
 const T = "(now() at time zone 'Asia/Taipei')::date"
 
 const COLS = {
-  v_restaurants: 'restaurant_id,code,name,address,phone,store_types,cuisines,operation_confirmed_at,hours_confirmed_at,hours_is_stale,hours_all_days_known,schedule_alert,hours_note,source_id,completeness,data_updated_at',
-  v_menu_items: 'item_id,code,restaurant_id,name,description,price_twd,price_confirmed_at,price_is_stale,role,is_meal,vegetarian,dish_kinds,source_id',
+  v_restaurants: 'restaurant_id,code,name,address,phone,store_types,cuisines,operation_confirmed_at,hours_confirmed_at,hours_is_stale,hours_all_days_known,schedule_alert,hours_note,source_id,completeness,data_updated_at,min_spend_twd,min_spend_basis,surcharge_per_person_twd,cost_complete,dining_note,hours_source_id',
+  v_menu_items: 'item_id,code,restaurant_id,name,description,price_twd,price_confirmed_at,price_is_stale,role,is_meal,vegetarian,dish_kinds,source_id,price_mode,weight_unit_g,price_evidence,price_status,avail_weekdays,avail_from,avail_until,avail_note',
   v_business_hours: 'restaurant_id,weekday,day_status,open_time,close_time,is_24h',
   v_sources_public: 'source_id,source_type,public_label,retrieved_on',
   v_site_meta: 'data_updated_at,stale_days',
@@ -358,5 +358,147 @@ describe('升級路徑：PoC-2 資料庫 → 正式 migration', () => {
     // 升級後新規則生效：PoC 原本只能一天一段，現在可以新增第二段
     await db.exec(`insert into private.business_hours (restaurant_id, weekday, day_status, open_time, close_time, period_no) select restaurant_id, 1, 'open', time '21:00', time '23:00', 2 from private.restaurants where code = 'T001'`)
     assert.equal(Number(await one(db, `select count(*) from api.v_business_hours where weekday = 1 and restaurant_id = (select restaurant_id from private.restaurants where code='T001')`)), 2)
+  })
+})
+
+// ===================================================================== P11：計價方式、最低消費／附加費、供應時段
+describe('P11：計價方式與供應時段的資料表規則', () => {
+  const item = (db, code, extra) => db.exec(
+    `insert into private.menu_items (code, restaurant_id, name, role, is_meal, ${extra.cols})
+     select '${code}', restaurant_id, '品項', 'main', 'unknown', ${extra.vals} from private.restaurants where code = 'R001'`)
+
+  test('計價方式：固定價格不得有秤重單位；秤重必須有單位；現場標價與價格未提供不得有價格', async () => {
+    const db = await fresh(); await seed(db)
+    await rejects(db, `update private.menu_items set price_mode = 'fixed', weight_unit_g = 100`, /mi_price_mode_fields|check/i)
+    await rejects(db, `update private.menu_items set price_mode = 'by_weight', weight_unit_g = null`, /mi_price_mode_fields|check/i)
+    await rejects(db, `update private.menu_items set price_mode = 'on_site'`, /mi_price_mode_fields|check/i)      // 仍有價格 55
+    await rejects(db, `update private.menu_items set price_mode = 'whatever'`, /mi_price_mode_values|check/i)
+    await db.exec(`update private.menu_items set price_mode = 'by_weight', weight_unit_g = 100`)                  // 價格 55 / 100 g，合法
+    await db.exec(`update private.menu_items set price_mode = 'on_site', weight_unit_g = null, price_twd = null, price_confirmed_at = null`)
+    await db.exec(`update private.menu_items set price_mode = 'not_provided'`)
+    await rejects(db, `update private.menu_items set price_evidence = '亂填'`, /mi_price_evidence_values|check/i)
+    await db.exec(`update private.menu_items set price_evidence = 'menu_photo'`)
+  })
+
+  test('供應時段：星期必須 1～7、開始不得等於結束', async () => {
+    const db = await fresh(); await seed(db)
+    await rejects(db, `update private.menu_items set avail_weekdays = array[0,3]::smallint[]`, /mi_avail_weekdays_range|check/i)
+    await rejects(db, `update private.menu_items set avail_weekdays = array[8]::smallint[]`, /mi_avail_weekdays_range|check/i)
+    await rejects(db, `update private.menu_items set avail_weekdays = '{}'::smallint[]`, /mi_avail_weekdays_range|check/i)
+    await rejects(db, `update private.menu_items set avail_from = time '10:00', avail_until = time '10:00'`, /mi_avail_time_differ|check/i)
+    await db.exec(`update private.menu_items set avail_weekdays = array[3,4]::smallint[], avail_from = time '10:00'`)
+    await db.exec(`update private.menu_items set avail_from = time '22:00', avail_until = time '02:00'`) // 跨午夜供應
+  })
+
+  test('最低消費與附加費：金額為正、計算方式必須成對；計算方式不明時不得標示成本完整', async () => {
+    const db = await fresh(); await seed(db)
+    await rejects(db, `update private.restaurants set min_spend_twd = 0, min_spend_basis = 'per_person'`, /r_min_spend_positive|check/i)
+    await rejects(db, `update private.restaurants set min_spend_twd = 80`, /r_min_spend_basis_values|check/i)
+    await rejects(db, `update private.restaurants set min_spend_basis = 'per_person'`, /r_min_spend_basis_values|check/i)
+    await rejects(db, `update private.restaurants set min_spend_twd = 80, min_spend_basis = 'per_head'`, /r_min_spend_basis_values|check/i)
+    await rejects(db, `update private.restaurants set surcharge_per_person_twd = -5`, /r_surcharge_positive|check/i)
+    await rejects(db, `update private.restaurants set min_spend_twd = 70, min_spend_basis = 'unknown'`, /r_cost_complete_rules|check/i) // cost_complete 預設 true
+    await db.exec(`update private.restaurants set min_spend_twd = 70, min_spend_basis = 'unknown', cost_complete = false`)
+    await db.exec(`update private.restaurants set min_spend_twd = 400, min_spend_basis = 'per_person', surcharge_per_person_twd = 90, cost_complete = true`)
+  })
+})
+
+describe('P11：公開條件（現場標價／價格未提供／秤重也能公開）與新欄位', () => {
+  const count = async (db) => Number(await one(db, 'select count(*) from api.v_restaurants'))
+
+  test('只有「價格空白（尚未確認）」的店家仍然隱藏；現場標價與價格未提供可公開', async () => {
+    const db = await fresh(); await seed(db)
+    await db.exec(`update private.menu_items set price_twd = null, price_confirmed_at = null`)
+    assert.equal(await count(db), 0, '固定價格但價格尚未確認 → 隱藏')
+    await db.exec(`update private.menu_items set price_mode = 'on_site'`)
+    assert.equal(await count(db), 1, '現場標價 → 公開')
+    await db.exec(`update private.menu_items set price_mode = 'not_provided'`)
+    assert.equal(await count(db), 1, '價格未提供 → 公開')
+    await db.exec(`update private.menu_items set is_active = false`)
+    assert.equal(await count(db), 0, '品項停售後沒有有效品項 → 隱藏')
+  })
+
+  test('秤重計價：價格有效才算；過期或未確認不算；營運確認過期仍隱藏', async () => {
+    const db = await fresh(); await seed(db)
+    await db.exec(`update private.menu_items set price_mode = 'by_weight', weight_unit_g = 100, price_twd = 90, price_confirmed_at = ${T} - 3`)
+    assert.equal(await count(db), 1)
+    assert.equal(await one(db, `select price_mode from api.v_menu_items`), 'by_weight')
+    assert.equal(Number(await one(db, `select weight_unit_g from api.v_menu_items`)), 100)
+    await db.exec(`update private.menu_items set price_confirmed_at = ${T} - 181`)
+    assert.equal(await count(db), 0, '秤重單價過期 → 隱藏')
+    await db.exec(`update private.menu_items set price_mode = 'on_site', weight_unit_g = null, price_twd = null, price_confirmed_at = null`)
+    await db.exec(`update private.restaurants set operation_confirmed_at = ${T} - 181`)
+    assert.equal(await count(db), 0, '現場標價也必須營運確認未過期')
+    await db.exec(`update private.restaurants set operation_confirmed_at = null`)
+    assert.equal(await count(db), 0, '沒有營運確認日期 → 隱藏')
+  })
+
+  test('待確認（pending）與已停用的店家，即使現場標價也不公開', async () => {
+    const db = await fresh(); await seed(db)
+    await db.exec(`update private.menu_items set price_mode = 'on_site', price_twd = null, price_confirmed_at = null`)
+    await db.exec(`update private.restaurants set lifecycle = 'pending'`)
+    assert.equal(await count(db), 0)
+    await db.exec(`update private.restaurants set lifecycle = 'disabled'`)
+    assert.equal(await count(db), 0)
+  })
+
+  test('新欄位出現在公開 views；空白字串視為沒有；內部備註不外洩；匿名讀不到私有欄位', async () => {
+    const db = await fresh(); await seed(db)
+    await db.exec(`insert into private.data_sources (code, source_type, public_label, retrieved_on) values ('S900', '其他', 'Google Maps 營業時間（查閱，未向店家確認）', ${T} - 1)`)
+    await db.exec(`update private.restaurants set min_spend_twd = 80, min_spend_basis = 'per_person', surcharge_per_person_twd = 90, dining_note = '  ',
+                   hours_source_id = (select source_id from private.data_sources where code = 'S900')`)
+    await db.exec(`insert into private.admin_notes (restaurant_id, note) select restaurant_id, 'SECRET-內部' from private.restaurants`)
+    await db.exec(`update private.menu_items set avail_weekdays = array[3,4]::smallint[], avail_from = time '10:00', avail_note = '週三、週四 10:00 後供應'`)
+    let r = (await rows(db, 'select min_spend_twd, min_spend_basis, surcharge_per_person_twd, cost_complete, dining_note from api.v_restaurants'))[0]
+    assert.deepEqual(r, { min_spend_twd: 80, min_spend_basis: 'per_person', surcharge_per_person_twd: 90, cost_complete: true, dining_note: null })
+    await db.exec(`update private.restaurants set dining_note = '店內個人低消 80 元'`)
+    assert.equal(await one(db, 'select dining_note from api.v_restaurants'), '店內個人低消 80 元')
+    const m = (await rows(db, 'select price_mode, avail_weekdays, avail_from, avail_note from api.v_menu_items'))[0]
+    assert.equal(m.price_mode, 'fixed'); assert.deepEqual(m.avail_weekdays, [3, 4]); assert.equal(m.avail_from, '10:00:00'); assert.equal(m.avail_note, '週三、週四 10:00 後供應')
+    const labels = (await rows(db, 'select public_label from api.v_sources_public')).map((x) => x.public_label)
+    assert.ok(labels.includes('Google Maps 營業時間（查閱，未向店家確認）'), '營業時間來源可公開顯示')
+    const leak = await one(db, `select count(*) from (select to_jsonb(x)::text t from api.v_restaurants x union all select to_jsonb(x)::text from api.v_menu_items x union all select to_jsonb(x)::text from api.v_sources_public x) s where t like '%SECRET%'`)
+    assert.equal(Number(leak), 0)
+    await db.exec('set role anon')
+    try {
+      await rejects(db, 'select min_spend_twd from private.restaurants', /permission denied/i)
+      await rejects(db, 'select price_mode from private.menu_items', /permission denied/i)
+      assert.equal(Number(await one(db, 'select count(*) from api.v_restaurants')), 1, '匿名仍可讀公開 view')
+    } finally { await db.exec('reset role') }
+  })
+
+  test('營業時間來源只在店家公開時才公開；未公開店家的來源不外洩', async () => {
+    const db = await fresh(); await seed(db)
+    await db.exec(`insert into private.data_sources (code, source_type, public_label, retrieved_on) values ('S900', '其他', 'HOURS-ONLY-SOURCE', ${T} - 1)`)
+    await db.exec(`update private.restaurants set hours_source_id = (select source_id from private.data_sources where code = 'S900')`)
+    assert.equal(Number(await one(db, `select count(*) from api.v_sources_public where public_label = 'HOURS-ONLY-SOURCE'`)), 1)
+    await db.exec(`update private.restaurants set lifecycle = 'pending'`)
+    assert.equal(Number(await one(db, `select count(*) from api.v_sources_public where public_label = 'HOURS-ONLY-SOURCE'`)), 0)
+  })
+})
+
+describe('P11：參考價格（price_status）', () => {
+  test('只允許 confirmed／reference；參考價格必須有價格與價格依據，且不能是現場標價或價格未提供', async () => {
+    const db = await fresh(); await seed(db)
+    await rejects(db, `update private.menu_items set price_status = '亂填'`, /mi_price_status_values|check/i)
+    await rejects(db, `update private.menu_items set price_status = 'reference'`, /mi_reference_price_rules|check/i)          // 沒有價格依據
+    await db.exec(`update private.menu_items set price_status = 'reference', price_evidence = 'menu_photo'`)
+    await rejects(db, `update private.menu_items set price_twd = null, price_confirmed_at = null`, /mi_reference_price_rules|check/i)
+    await rejects(db, `update private.menu_items set price_mode = 'on_site', price_twd = null, price_confirmed_at = null`, /mi_reference_price_rules|mi_price_mode_fields|check/i)
+    await db.exec(`update private.menu_items set price_status = 'confirmed'`)
+  })
+
+  test('參考價格對外公開時：欄位 price_status 為 reference，價格與日期照實呈現；過 180 天仍視為過期', async () => {
+    const db = await fresh(); await seed(db)
+    await db.exec(`update private.menu_items set price_status = 'reference', price_evidence = 'menu_photo'`)
+    await db.exec('begin; set local role anon')
+    const r = (await db.query(`select price_status, price_evidence, price_twd, price_is_stale from api.v_menu_items`)).rows[0]
+    await db.exec('commit')
+    assert.deepEqual([r.price_status, r.price_evidence, Number(r.price_twd), r.price_is_stale], ['reference', 'menu_photo', 55, false])
+    await db.exec(`update private.menu_items set price_confirmed_at = ${T} - 200`)
+    await db.exec('begin; set local role anon')
+    assert.equal((await db.query(`select count(*)::int c from api.v_restaurants`)).rows[0].c, 0)   // 參考價格過期後，店家不再因它而公開
+    assert.equal((await db.query(`select count(*)::int c from api.v_menu_items`)).rows[0].c, 0)
+    await db.exec('commit')
   })
 })

@@ -28,6 +28,7 @@
 | 3 | `20261212000300_validation_triggers.sql` |
 | 4 | `20261212000400_privileges_rls.sql` |
 | 5 | `20261212000500_api_views.sql` |
+| 6（P11 新增） | `20261214000100_pricing_and_dining_rules.sql`（計價方式、最低消費、附加費、供應時段；詳見步驟 11） |
 
 任何一支出現紅色錯誤：**停止，把錯誤文字貼給我**，不要跳過或重跑後面的檔案（每支都是單一交易，失敗不會留下半套結構）。
 
@@ -120,3 +121,44 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
 5. **先用測試輸入驗證**：用成年開發者自己的測試句子（不含個資）驗證 GET status 與一次 POST，確認 Gemini 請求格式、`npm:postgres` 連線與額度計數都正常；這些部分尚未實測，可能需要修正。
 6. **網站端**：`web/.env.local` 加入 `VITE_AI_ENABLED=true`（端點預設由 `VITE_SUPABASE_URL` 推導）。未設定時網站完全不發出 AI 請求。
 7. **關閉方式**：把 `AI_ENABLED` 改成 `false` 或刪除即可；前端會自動回到規則式聊天。
+
+## 11. P11 更新：價格與用餐規則（已有正式專案時的升級步驟）
+> 狀態：本機已完成並用「舊版資料庫 → 升級 → 增量匯入 → 網站」完整演練過；**尚未套用到正式 Supabase、尚未 commit／push**。由你操作；順序不能顛倒：**先 migration → 再匯入 → 最後才部署網站**。
+
+**這支 migration 做了什麼**（`20261214000100_pricing_and_dining_rules.sql`，單一交易、可重複執行、只新增不刪除）
+- 餐點新增：`price_mode`（固定／秤重／現場標價／價格未提供）、`weight_unit_g`、`price_evidence`、`price_status`（確認價格／參考價格）、`avail_*`（限定供應時段）。
+- 店家新增：`min_spend_*`（最低消費）、`surcharge_per_person_twd`、`cost_complete`、`dining_note`、`hours_source_id`。
+- **參考價格**：只依菜單照片等來源、尚未確認現行售價的價格。網站一律標示「參考價格」，並說明依據與資料取得日期；不會寫成店家最新售價。
+- 重建 `api.v_restaurants`／`v_menu_items`／`v_sources_public`：新欄位只追加在最後，舊欄位與順序不變（部署中的舊版網站不受影響）；anon 權限與 RLS 不變。
+- **公開條件**：營運中、營運確認 ≤ 180 天、**至少一道明確計價的餐點**（180 天內的價格、現場標價或價格未提供）。
+- 不刪除、不改寫既有資料；既有餐點自動視為「固定價格、確認價格」。
+
+**升級順序**（2026-12-14：步驟 1～2 已在正式專案完成，步驟 2 的 migration 不要重跑）
+1. **（建議先備份）** Supabase Dashboard → Database → Backups 確認有近期備份；免費方案沒有的話，先在 SQL Editor 匯出 `private.restaurants`、`private.menu_items` 為 CSV 存到本機。
+2. **先確認狀態（唯讀）**：SQL Editor 貼上並執行 `supabase\verify\check_migration6_status.sql`。尚未套用＝每列 NOT_APPLIED；有 OK 又有 NOT_APPLIED／PARTIAL＝部分套用，貼給我。
+   再複製 migration（**請用下面的指令，不要用 `Get-Content`**：Windows PowerShell 5.1 預設不是 UTF-8，會把中文轉壞）：
+   ```powershell
+   cd C:\Users\user\ndhu-food-ai
+   $f = Resolve-Path "supabase\migrations\20261214000100_pricing_and_dining_rules.sql"
+   ([IO.File]::ReadAllBytes($f) | Where-Object { $_ -gt 127 }).Count        # 必須是 0（純 ASCII）
+   (Get-FileHash $f -Algorithm SHA256).Hash                                  # 與我提供的雜湊相同
+   [IO.File]::ReadAllText($f, [Text.Encoding]::UTF8) | Set-Clipboard         # 以 UTF-8 讀入並複製
+   ```
+   到 SQL Editor 貼上、按 Run → Success。再跑一次 `check_migration6_status.sql` → 全部 OK。紅色錯誤就停止、貼給我。
+3. 執行 `supabase\verify\verify_formal_schema.sql` → `result` 欄全部 OK。
+4. 執行 `supabase\verify\rest_anon_check.ps1`（與步驟 5 相同）→ 全部通過；**HTTP 500 不算通過**。此時網站仍是舊版、公開店家仍是 7 家，內容完全相同。
+5. 階段一匯入（資料就緒、公開店家仍是 7 家）：
+   ```powershell
+   cd C:\Users\user\ndhu-food-ai\etl
+   uv run food-etl dry-run "..\data\real\志學店家資料_52家_P11_正式匯入準備版.xlsx" --out out      # 錯誤必須為 0
+   uv run food-etl import  "..\data\real\志學店家資料_52家_P11_正式匯入準備版.xlsx" --out out      # 只產生計畫
+   # 檢視 out\import_*.md：衝突必須是 0；新增／更新／adopt 筆數符合預期
+   uv run food-etl import  "..\data\real\志學店家資料_52家_P11_正式匯入準備版.xlsx" --out out --apply --plan-id <計畫碼>
+   ```
+   還沒做步驟 2 就匯入，ETL 會拒絕並提示 migration 檔名。
+6. 再跑 `verify_data_isolation.sql` 與 `rest_anon_check.ps1`。
+7. 填 `data\real\P11_批次核對清單_v3_2026-12-14.xlsx`（只勾「確認營運」、填一個日期），交給我產生確認版 → 階段二匯入（同步驟 5 的指令，換檔名）。
+8. 再跑一次步驟 6。
+9. 部署網站（GitHub Pages）：合併／推送到 `main` 後，GitHub Actions 會自動建置部署；先確認 Repository variables 沒變（見 `.github/workflows/deploy.yml`）。部署後檢查：公開店家數、參考價格標示、秤重／現場標價／低消顯示、預算推薦。
+
+**回復**：新欄位都有預設值且不影響舊程式。需要退回時，重新執行 `20261212000500_api_views.sql` 即可把公開 views 還原為舊版；不需要刪欄位（刪除前請先告訴我）。若匯入結果不如預期，把要公開的店家改回「待確認」重新匯入即可（ETL 不會刪除資料）。

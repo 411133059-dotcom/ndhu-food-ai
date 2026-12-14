@@ -169,3 +169,55 @@ describe('模式切換：正式模式絕不混入測試資料', () => {
     await expect(boom.load()).rejects.toBeInstanceOf(DataSourceError)
   })
 })
+
+describe('P11 欄位：計價方式、最低消費、供應時段', () => {
+  const R2 = { ...R1, restaurant_id: 'r2', code: 'R002', min_spend_twd: 80, min_spend_basis: 'per_person', surcharge_per_person_twd: 90, cost_complete: false, dining_note: '共鍋每人加收 90 元', hours_source_id: 's9' }
+  const mk = (extra: Record<string, unknown>, restaurant: Record<string, unknown> = R2) => mapDataset({
+    ...raw, restaurants: [restaurant], menuItems: [{ item_id: 'i1', code: 'R002-M1', restaurant_id: restaurant.restaurant_id, name: '餐', price_twd: 90, price_confirmed_at: '2026-12-01', price_is_stale: false, role: 'main', is_meal: 'yes', vegetarian: 'no', dish_kinds: [], ...extra }],
+  })
+  it('店家欄位轉換', () => {
+    expect(mk({}).restaurants[0]).toMatchObject({ minSpendTwd: 80, minSpendBasis: 'per_person', surchargePerPersonTwd: 90, costComplete: false, diningNote: '共鍋每人加收 90 元', hoursSourceId: 's9' })
+  })
+  it('舊資料庫沒有新欄位時：視為固定價格、規則完整、無限制（網站照常運作）', () => {
+    const d = mk({}, R1)
+    expect(d.restaurants[0]).toMatchObject({ minSpendTwd: null, minSpendBasis: null, surchargePerPersonTwd: null, costComplete: true, diningNote: null, hoursSourceId: null })
+    expect(d.menuItems[0]).toMatchObject({ priceMode: 'fixed', weightUnitG: null, priceEvidence: null, availWeekdays: null, availFrom: null, availUntil: null, availNote: null })
+  })
+  it('餐點欄位：秤重、依據、供應時段（時間 10:00:00 → 10:00；星期排序去重）', () => {
+    const m = mk({ price_mode: 'by_weight', weight_unit_g: 100, price_evidence: 'menu_photo', avail_weekdays: [4, 3, 3], avail_from: '10:00:00', avail_until: null, avail_note: '週三、週四 10:00 後' }).menuItems[0]
+    expect(m).toMatchObject({ priceMode: 'by_weight', weightUnitG: 100, priceEvidence: 'menu_photo', availWeekdays: [3, 4], availFrom: '10:00', availUntil: null, availNote: '週三、週四 10:00 後' })
+  })
+  it('價格狀態：reference 照實對應；缺少或未知一律視為 confirmed（舊資料庫相容）', () => {
+    expect(mk({ price_status: 'reference', price_evidence: 'menu_photo' }).menuItems[0].priceStatus).toBe('reference')
+    expect(mk({ price_status: '亂填' }).menuItems[0].priceStatus).toBe('confirmed')
+    expect(mk({}).menuItems[0].priceStatus).toBe('confirmed')
+  })
+  it('未知的計價方式、依據、星期一律保守處理', () => {
+    const m = mk({ price_mode: '面議', price_evidence: '聽說', avail_weekdays: [0, 8] }).menuItems[0]
+    expect(m).toMatchObject({ priceMode: 'fixed', priceEvidence: null, availWeekdays: null })
+  })
+  it('現場標價與價格未提供：價格欄為空', () => {
+    const d = mk({ price_mode: 'on_site', price_twd: null, price_confirmed_at: null })
+    expect(d.menuItems[0]).toMatchObject({ priceMode: 'on_site', priceTwd: null })
+  })
+  it('欄位白名單包含新欄位且不含 *；資料庫尚未套用 migration（HTTP 400）時退回舊欄位仍可載入', async () => {
+    expect(VIEW_COLUMNS.v_restaurants).toContain('dining_note')
+    expect(VIEW_COLUMNS.v_menu_items).toContain('price_mode')
+    const { f, calls } = fakeFetch((u) => {
+      const sel = u.searchParams.get('select') ?? ''
+      if (sel.includes('price_mode') || sel.includes('dining_note')) return { status: 400, body: { message: 'column does not exist' } }
+      return { body: rowsFor(u.pathname.split('/').pop()!) }
+    })
+    const ds = await createSupabaseDataSource('https://abc.supabase.co', KEY, f).load()
+    expect(ds.restaurants).toHaveLength(1)
+    expect(ds.menuItems[0].priceMode).toBe('fixed')
+    const legacy = calls.filter((c) => !(c.url.searchParams.get('select') ?? '').includes('price_mode') && !(c.url.searchParams.get('select') ?? '').includes('dining_note'))
+    expect(legacy.length).toBeGreaterThanOrEqual(5)
+  })
+  it('其他 HTTP 錯誤（例如 401）不會被當成欄位缺少而重試', async () => {
+    const { f, calls } = fakeFetch(() => ({ status: 401, body: {} }))
+    await expect(createSupabaseDataSource('https://abc.supabase.co', KEY, f).load()).rejects.toBeInstanceOf(DataSourceError)
+    expect(calls.every((c) => (c.url.searchParams.get('select') ?? '').length > 0)).toBe(true)
+    expect(calls.length).toBeLessThanOrEqual(5)
+  })
+})

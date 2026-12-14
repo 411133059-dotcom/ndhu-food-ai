@@ -15,7 +15,9 @@ const root = join(here, '..')
 const [pgPort, restPort] = [Number(process.argv[2] ?? 5544), Number(process.argv[3] ?? 5545)]
 const db = await PGlite.create()
 await db.exec('create role anon nologin; create role authenticated nologin; create role service_role nologin;')
-for (const f of readdirSync(join(root, 'migrations')).filter((x) => x.endsWith('.sql')).sort()) await db.exec(readFileSync(join(root, 'migrations', f), 'utf8'))
+// 升級演練用：MIGRATIONS_UPTO=<檔名前綴> 只套用到該支（含）為止，模擬尚未升級的資料庫
+const upto = process.env.MIGRATIONS_UPTO
+for (const f of readdirSync(join(root, 'migrations')).filter((x) => x.endsWith('.sql') && (!upto || x.slice(0, upto.length) <= upto)).sort()) await db.exec(readFileSync(join(root, 'migrations', f), 'utf8'))
 await db.exec(readFileSync(join(root, 'optional', 'etl_role.sql'), 'utf8'))
 const server = new PGLiteSocketServer({ db, port: pgPort, host: '127.0.0.1' })
 await server.start()

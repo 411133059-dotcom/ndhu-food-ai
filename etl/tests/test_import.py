@@ -266,3 +266,36 @@ def test_cli_plan_apply_flow_never_leaks_dsn(stack, tmp_path, monkeypatch, capsy
     monkeypatch.setenv(I.ENV_DSN, "postgresql://u:topsecret@127.0.0.1:1/x")
     assert main(base) == 3
     assert "topsecret" not in capsys.readouterr().err
+
+
+def test_apply_really_commits_before_the_connection_closes(stack, tmp_path, monkeypatch, capsys):
+    """Regression guard for 'ETL said imported but the dashboard shows nothing'.
+    Closing a psycopg connection that still has an open transaction silently ROLLS BACK it. The embedded test database
+    shares one session between connections, so uncommitted data would still look visible; therefore this test checks the
+    protocol-level transaction status at close time: it must be IDLE (nothing pending) after plan, failed apply and good apply."""
+    import psycopg.pq
+    closed: list[tuple[str, object]] = []
+    real_connect = I.connect
+
+    def spying_connect(dsn=None):
+        conn, target = real_connect(dsn)
+        orig_close = conn.close
+        def close():
+            closed.append(("status", conn.info.transaction_status))
+            orig_close()
+        conn.close = close
+        return conn, target
+    monkeypatch.setattr(I, "connect", spying_connect)
+    c = _conn(stack["dsn"]); c.execute("reset role"); c.execute(TRUNCATE); c.commit(); c.close()
+    f = build_workbook(tmp_path / "cli.xlsx", real_rows())
+    monkeypatch.setenv(I.ENV_DSN, stack["dsn"])
+    base = ["import", str(f), "--out", str(tmp_path / "out"), "--today", TODAY.isoformat()]
+    assert main(base) == 0
+    pid = next(l.split("：")[1].strip() for l in capsys.readouterr().out.splitlines() if l.startswith("計畫碼"))
+    assert main(base + ["--apply", "--plan-id", "0000000000"]) == 3        # refused: plan id mismatch
+    assert main(base + ["--apply", "--plan-id", pid]) == 0
+    out = capsys.readouterr().out
+    assert "已匯入" in out
+    assert len(closed) == 3, closed
+    idle = psycopg.pq.TransactionStatus.IDLE
+    assert all(st == idle for _, st in closed), f"connection closed with a pending transaction (would be rolled back): {closed}"
