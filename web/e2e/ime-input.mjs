@@ -11,7 +11,7 @@ const clear = async (sel) => { await b.ev(`(${sel}).focus(); (${sel}).select(); 
 const backspace = async (n) => { for (let i = 0; i < n; i++) { await b.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 }); await b.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 }); await sleep(60) } await sleep(200) }
 try {
   await b.goto(BASE + '#/')
-  await b.waitFor(`document.querySelectorAll('.cat-row, .store-card, a').length > 3`)
+  await b.waitFor(`!!document.querySelector('.searchbar input')`, 30000)
   ok('charset UTF-8', (await b.ev('document.characterSet')) === 'UTF-8')
   ok('html lang zh-Hant', (await b.ev('document.documentElement.lang')) === 'zh-Hant')
   // ---------- Home search
