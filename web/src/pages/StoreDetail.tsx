@@ -4,6 +4,7 @@ import { ArrowLeft, MapPin, Phone } from 'lucide-react'
 import { Illustration, illusKindFor } from '../components/Illustration'
 import { OpenBadge, PriceTag, StoreMeta, TestBanner, VegBadge } from '../components/ui'
 import { availabilityText, describeDay, hasAvailabilityLimit, taipeiTime, WEEKDAY_NAMES } from '../lib/hours'
+import { hoursInfoFor, NO_HOURS_TEXT, PENDING_HOURS_TEXT, REFERENCE_HOURS_NOTE } from '../lib/hoursInfo'
 import { diningRuleLines, isReferencePrice, PRICE_EVIDENCE_LABEL } from '../lib/pricing'
 import { formatDate, formatDateTime, mapsUrl } from '../lib/links'
 import { useData } from '../state/DataContext'
@@ -35,6 +36,7 @@ export function StoreDetail() {
     )
   }
   const state = idx.stateOf(r, now)
+  const hours = hoursInfoFor(r, idx.ds.hours, idx.ds.sources)
   const days = new Map(idx.ds.hours.filter((h) => h.restaurantId === r.id).map((h) => [h.weekday, h]))
   const source = idx.ds.sources.find((s) => s.id === r.sourceId)
   const hoursSource = r.hoursSourceId ? idx.ds.sources.find((s) => s.id === r.hoursSourceId) : undefined
@@ -57,7 +59,7 @@ export function StoreDetail() {
         <Illustration kind={illusKindFor(r, items)} className="detail-illus" />
         <div className="sc-head">
           <h1>{r.name}</h1>
-          <OpenBadge state={state} />
+          <OpenBadge state={state} kind={hours.kind} />
         </div>
         <StoreMeta r={r} />
         <dl className="info">
@@ -73,7 +75,7 @@ export function StoreDetail() {
           </div>
         )}
         {r.scheduleAlert && <p className="notice warn">⚠ {r.scheduleAlert}</p>}
-        {r.hoursIsStale && <p className="notice warn">營業時間超過 {idx.ds.staleDays} 天未確認，目前視為「營業時間未確認」。</p>}
+        {r.hoursIsStale && r.hoursConfirmedAt && <p className="notice warn">營業時間超過 {idx.ds.staleDays} 天未確認，目前視為「營業時間待確認」。</p>}
       </header>
 
       <div className="detail-grid">
@@ -118,18 +120,29 @@ export function StoreDetail() {
 
         <section className="card" aria-labelledby="hours-title">
           <h2 id="hours-title">營業時間</h2>
-          <table className="hours">
-            <tbody>
-              {WEEKDAY_NAMES.map((name, i) => (
-                <tr key={name} className={now.weekday === i + 1 ? 'today' : ''}>
-                  <th scope="row">{name}{now.weekday === i + 1 && <small>（今天）</small>}</th>
-                  <td>{describeDay(days.get(i + 1))}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {hoursSource && <p className="muted small hours-source">{`營業時間來源：${hoursSource.publicLabel}（查閱於 ${formatDate(hoursSource.retrievedOn)}）。`}</p>}
-          <p className="muted small">營業狀態是依已蒐集的表定時間判斷（台北時間，現在是 {now.label}），並非即時資訊；寒暑假、國定假日與臨時公休請向店家確認。</p>
+          {hours.kind === 'none' && <p className="notice hours-none" role="note"><strong>{NO_HOURS_TEXT}</strong>　目前沒有可用的營業時間資料，出發前請先向店家確認。</p>}
+          {hours.kind === 'pending' && <p className="notice warn hours-pending" role="note"><strong>{PENDING_HOURS_TEXT}</strong>　{r.hoursNote}　系統不自行猜測，出發前請先向店家確認。</p>}
+          {(hours.kind === 'reference' || hours.kind === 'confirmed') && (
+            <>
+              {hours.kind === 'reference' && <p className="notice warn hours-ref" role="note"><strong>{REFERENCE_HOURS_NOTE}</strong>。時間依第三方資料（例如 Google Maps）整理，實際營業時間以店家為準。</p>}
+              {hours.partial && <p className="notice warn" role="note">部分星期的營業時間待確認，標示「待確認」的日子請向店家確認。</p>}
+              <table className="hours">
+                <tbody>
+                  {WEEKDAY_NAMES.map((name, i) => (
+                    <tr key={name} className={now.weekday === i + 1 ? 'today' : ''}>
+                      <th scope="row">{name}{now.weekday === i + 1 && <small>（今天）</small>}</th>
+                      <td>{describeDay(days.get(i + 1))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {r.hoursNote && <p className="muted small hours-note">{r.hoursNote}</p>}
+            </>
+          )}
+          {hoursSource && hours.kind !== 'none' && <p className="muted small hours-source">{`營業時間來源：${hoursSource.publicLabel}（查閱於 ${formatDate(hoursSource.retrievedOn)}）。`}</p>}
+          <p className="muted small">{hours.kind === 'none' || hours.kind === 'pending'
+            ? '寒暑假、國定假日與臨時公休請向店家確認。'
+            : `營業狀態是依已蒐集的${hours.kind === 'confirmed' ? '表定' : '參考'}時間判斷（台北時間，現在是 ${now.label}），並非即時資訊；寒暑假、國定假日與臨時公休請向店家確認。`}</p>
         </section>
       </div>
     </>

@@ -3,7 +3,7 @@ import { Check, MapPinned, Store, UtensilsCrossed } from 'lucide-react'
 import type { Card } from '../state/chat'
 import { mapsUrl } from '../lib/links'
 import { isReferencePrice, REFERENCE_PRICE_NOTE } from '../lib/pricing'
-import { OpenBadge, VegBadge } from './ui'
+import { HoursLine, OpenBadge, VegBadge } from './ui'
 
 export function DishCard({ card, rank }: { card: Card; rank: number }) {
   const { c, reasons, partySize, groupTotal } = card
@@ -23,7 +23,8 @@ export function DishCard({ card, rank }: { card: Card; rank: number }) {
           {partySize > 1 && <small>{partySize} 人各一份 NT$ {groupTotal}</small>}
         </div>
       </div>
-      <div className="dc-badges"><OpenBadge state={c.state} /><VegBadge v={c.item.vegetarian} /></div>
+      <div className="dc-badges"><OpenBadge state={c.state} kind={c.hoursKind} /><VegBadge v={c.item.vegetarian} /></div>
+      <HoursLine r={r} />
       <ul className="reasons">
         {reasons.map((t, i) => <li key={i}><Check size={14} aria-hidden="true" /><span>{t}</span></li>)}
       </ul>

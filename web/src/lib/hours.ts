@@ -57,16 +57,16 @@ export function getOpenState(r: Restaurant, days: BusinessDay[], at: { weekday: 
 export const OPEN_STATE_LABEL: Record<OpenState, string> = {
   OPEN_SCHEDULED: '依表定時間營業中',
   CLOSED_SCHEDULED: '非營業時段',
-  UNCONFIRMED: '營業時間未確認',
+  UNCONFIRMED: '營業時間待確認',
 }
 
 export const OPEN_STATE_RANK: Record<OpenState, number> = { OPEN_SCHEDULED: 2, UNCONFIRMED: 1, CLOSED_SCHEDULED: 0 }
 
 export function describeDay(d: BusinessDay | undefined): string {
-  if (!d || d.dayStatus === 'unknown') return '未確認'
+  if (!d || d.dayStatus === 'unknown') return '待確認'
   if (d.dayStatus === 'closed') return '公休'
   if (d.is24h) return '24 小時營業'
-  return d.periods.map((p) => `${p.open}–${p.close}`).join('、') || '未確認'
+  return d.periods.map((p) => `${p.open}–${p.close}`).join('、') || '待確認'
 }
 
 /** 「HH:MM」或「晚上 11 點」解析後的分鐘數；供宵夜等指定用餐時間使用。 */

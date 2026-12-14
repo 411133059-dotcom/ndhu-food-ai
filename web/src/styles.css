@@ -281,3 +281,10 @@ input:focus, textarea:focus { border-color: var(--green); }
 .avail { margin: 2px 0 0; color: var(--amber); }
 .price small.price-ref, .dc-price small.price-ref { display: inline-block; margin-top: 2px; padding: 0 6px; border-radius: 6px; background: var(--amber-bg); color: var(--amber); font-size: .7rem; font-weight: 600; white-space: nowrap; }
 .price-ref-note { margin: 8px 0 4px; font-size: .86rem; }
+
+/* 營業時間一行字（店家卡片、推薦卡片） */
+.sc-hours { display: flex; align-items: flex-start; gap: 6px; margin: 4px 0 0; font-size: 0.85rem; color: var(--muted, #5f6b63); line-height: 1.4; }
+.sc-hours svg { flex: none; margin-top: 3px; }
+.sc-hours.none, .sc-hours.pending { color: #8a5a00; }
+.notice.hours-none { background: #f3f1ea; }
+

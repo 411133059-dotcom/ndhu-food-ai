@@ -4,10 +4,12 @@ import type { StoreResult } from '../lib/engine'
 import { storeFlags } from '../lib/pricing'
 import { summarizeStore } from '../lib/storeSummary'
 import { Illustration, illusKindFor } from './Illustration'
-import { OpenBadge, StoreMeta } from './ui'
+import { useData } from '../state/DataContext'
+import { HoursLine, OpenBadge, StoreMeta } from './ui'
 
 export function StoreCard({ res, items }: { res: StoreResult; items: import('../types').MenuItem[] }) {
   const { restaurant: r, state, matched } = res
+  const { idx } = useData()
   const sum = summarizeStore(res, items)
   const flags = storeFlags(r, items)
   return (
@@ -19,10 +21,11 @@ export function StoreCard({ res, items }: { res: StoreResult; items: import('../
             {/* 整張卡片可點：連結以 ::after 撐滿卡片，鍵盤焦點與螢幕閱讀器只會讀到這一個連結 */}
             <Link to={`/stores/${r.id}`} className="sc-link">{r.name}</Link>
           </h3>
-          <OpenBadge state={state} />
+          <OpenBadge state={state} kind={idx?.hoursKindOf(r)} />
         </div>
         <StoreMeta r={r} />
         <p className="sc-addr"><MapPin size={14} aria-hidden="true" />{r.address}</p>
+        <HoursLine r={r} />
         <div className="sc-price">
           {sum.range ? (
             <p><span className="sc-label">主餐價格</span><b>NT$ {sum.range.min}{sum.range.max > sum.range.min ? `–${sum.range.max}` : ''}</b></p>

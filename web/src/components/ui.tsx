@@ -1,7 +1,8 @@
 import { Link } from 'react-router-dom'
-import { FlaskConical } from 'lucide-react'
+import { Clock, FlaskConical } from 'lucide-react'
 import type { MenuItem, OpenState, Restaurant } from '../types'
-import { OPEN_STATE_LABEL } from '../lib/hours'
+import { taipeiTime } from '../lib/hours'
+import { hoursInfoFor, hoursLineText, openStateLabel, type HoursKind } from '../lib/hoursInfo'
 import { priceText, REFERENCE_PRICE_NOTE } from '../lib/pricing'
 import { useData } from '../state/DataContext'
 
@@ -17,9 +18,18 @@ export function Logo({ size = 40 }: { size?: number }) {
   )
 }
 
-export function OpenBadge({ state }: { state: OpenState }) {
+export function OpenBadge({ state, kind }: { state: OpenState; kind?: HoursKind }) {
   const cls = state === 'OPEN_SCHEDULED' ? 'open' : state === 'CLOSED_SCHEDULED' ? 'closed' : 'unknown'
-  return <span className={`badge ${cls}`}><i aria-hidden="true" />{OPEN_STATE_LABEL[state]}</span>
+  return <span className={`badge ${cls}`}><i aria-hidden="true" />{openStateLabel(state, kind)}</span>
+}
+
+/** 店家卡片、推薦卡片共用的營業時間一行字：今天的時段，或「尚未取得／待確認」，未向店家確認者加註參考營業時間。 */
+export function HoursLine({ r }: { r: Restaurant }) {
+  const { idx } = useData()
+  if (!idx) return null
+  const info = hoursInfoFor(r, idx.ds.hours, idx.ds.sources)
+  const today = idx.ds.hours.find((d) => d.restaurantId === r.id && d.weekday === taipeiTime().weekday)
+  return <p className={`sc-hours ${info.kind}`}><Clock size={13} aria-hidden="true" />{hoursLineText(info, today)}</p>
 }
 
 export function TestBanner({ compact = false }: { compact?: boolean }) {

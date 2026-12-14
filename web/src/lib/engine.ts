@@ -3,6 +3,7 @@ import type { Budget, Dataset, MenuItem, MenuRole, OpenState, Restaurant, StoreT
 import { perPersonLimit } from './budget'
 import { budgetEligible, costFits, costOf, hasFixedPrice, type Cost } from './cost'
 import { availabilityText, getOpenState, hasAvailabilityLimit, isAvailableAt, OPEN_STATE_RANK } from './hours'
+import { hoursInfoFor, NO_HOURS_TEXT, PENDING_HOURS_TEXT, REFERENCE_HOURS_NOTE, type HoursKind } from './hoursInfo'
 import { isReferencePrice, PRICE_EVIDENCE_LABEL, REFERENCE_PRICE_NOTE } from './pricing'
 
 export interface At { weekday: number; minutes: number }
@@ -12,6 +13,8 @@ export interface Index {
   byId: Map<string, Restaurant>
   itemsByStore: Map<string, MenuItem[]>
   stateOf: (r: Restaurant, at: At) => OpenState
+  /** 營業時間資料的狀態（無資料／待確認／參考／已確認） */
+  hoursKindOf: (r: Restaurant) => HoursKind
 }
 
 export function buildIndex(ds: Dataset): Index {
@@ -22,7 +25,7 @@ export function buildIndex(ds: Dataset): Index {
     list.push(m)
     itemsByStore.set(m.restaurantId, list)
   }
-  return { ds, byId, itemsByStore, stateOf: (r, at) => getOpenState(r, ds.hours, at) }
+  return { ds, byId, itemsByStore, stateOf: (r, at) => getOpenState(r, ds.hours, at), hoursKindOf: (r) => hoursInfoFor(r, ds.hours, ds.sources).kind }
 }
 
 const has = (text: string | null | undefined, kw: string) => (text ?? '').toLowerCase().includes(kw.toLowerCase())
@@ -89,7 +92,7 @@ export const defaultConditions = (): Conditions => ({
   vegetarianOnly: false, keywords: [], excludeKeywords: [], openOnly: false, occasion: null, diningMinutes: null,
 })
 
-export interface Candidate { item: MenuItem; restaurant: Restaurant; state: OpenState; score: number; tie: number; cost: Cost }
+export interface Candidate { item: MenuItem; restaurant: Restaurant; state: OpenState; score: number; tie: number; cost: Cost; hoursKind?: HoursKind }
 
 /** 確定性的雜湊（FNV-1a），用於「同分隨機」；同一個種子下結果固定，換一批才不會重複。 */
 export function hash(s: string): number {
@@ -135,7 +138,7 @@ export function candidates(idx: Index, c: Conditions, now: At, seed: number): Ca
     const state = idx.stateOf(r, at)
     if (c.openOnly && state !== 'OPEN_SCHEDULED') continue // 嚴格排除未確認與非營業（步驟 7）
     const score = Math.min(kwHits.length, 2) * 3 + (c.dishKinds.length ? 2 : 0) + (c.cuisines.length ? 2 : 0) + (c.storeTypes.length ? 1 : 0)
-    out.push({ item: m, restaurant: r, state, score, tie: hash(`${seed}|${m.code}`), cost })
+    out.push({ item: m, restaurant: r, state, score, tie: hash(`${seed}|${m.code}`), cost, hoursKind: idx.hoursKindOf(r) })
   }
   out.sort((a, b) => OPEN_STATE_RANK[b.state] - OPEN_STATE_RANK[a.state] || b.score - a.score || a.tie - b.tie)
   return out
@@ -176,9 +179,10 @@ export function reasonsFor(c: Candidate, cond: Conditions): string[] {
   if (hasAvailabilityLimit(c.item)) { const t = availabilityText(c.item); if (t) rs.push(`供應時段：${t.replace(/^限定供應：/, '')}`) }
   if (ref) rs.push(`${REFERENCE_PRICE_NOTE}${c.item.priceEvidence ? `（依${PRICE_EVIDENCE_LABEL[c.item.priceEvidence]}` : '（'}${c.item.priceConfirmedAt ? `，資料取得於 ${c.item.priceConfirmedAt}` : ''}）`)
   else if (c.item.priceEvidence) rs.push(`價格依據：${PRICE_EVIDENCE_LABEL[c.item.priceEvidence]}${c.item.priceConfirmedAt ? `，確認於 ${c.item.priceConfirmedAt}` : ''}`)
-  if (c.state === 'OPEN_SCHEDULED') rs.push('依表定時間營業中（非即時資訊）')
-  else if (c.state === 'UNCONFIRMED') rs.push('營業時間未確認，出發前建議先向店家確認')
-  else rs.push('目前為非營業時段')
+  const refHours = c.hoursKind === 'reference'
+  if (c.state === 'OPEN_SCHEDULED') rs.push(refHours ? `依參考營業時間判斷為營業時段（${REFERENCE_HOURS_NOTE}，非即時資訊）` : '依表定時間營業中（非即時資訊）')
+  else if (c.state === 'UNCONFIRMED') rs.push(c.hoursKind === 'none' ? `${NO_HOURS_TEXT}，出發前建議先向店家確認` : `${PENDING_HOURS_TEXT}，出發前建議先向店家確認`)
+  else rs.push(refHours ? `依參考營業時間判斷目前為非營業時段（${REFERENCE_HOURS_NOTE}）` : '目前為非營業時段')
   if (cond.vegetarianOnly) rs.push('此餐點已確認為素食')
   const kinds = c.item.dishKinds.filter((k) => cond.dishKinds.includes(k))
   if (kinds.length) rs.push(`符合你指定的餐點種類：${kinds.join('、')}`)
