@@ -57,12 +57,15 @@ node e2e\ime-input.mjs              # 桌面；手機版加參數 mobile；預�
 
 ## 3. 日常維護：更新店家資料
 
+> **目前最新主檔：`data\real\志學店家資料_52家_P12_營業時間與電話更新版.xlsx`**（2026-12-15，已完整匯入正式資料庫；它取代第一、二階段的舊檔，日後請複製它再修改，不要用舊檔）。主檔與資料庫不一致時，以 dry-run 與匯入計畫的差異為準。
+
 資料只經 Excel → ETL → Supabase，**不要在 Supabase Dashboard 直接改資料表**（會與 Excel 產生衝突）。
 
 1. 在 Excel 主檔修改：
    - 新店：新增店家、菜單、營業時間、資料來源。
    - 價格：向店家或現場確認的填「確認價格」並寫確認日期；來自菜單照片的填「參考價格」、價格依據與資料取得日。**不確定就留空，不要估價。**
-   - 營業時間：填時段與營業時間確認日。
+   - 營業時間：填時段與營業時間確認日。同一天午餐、晚餐分段就填兩列（時段序號 1、2）。確認日填「向店家確認的日期」；若只是 Google Maps 查到，來源要用「Google Maps 營業時間（…查閱，未向店家確認）」之類的來源，網站才會標示參考營業時間。來源衝突或查不到就填「未確認」，需要公開說明時填「營業時間備註」，不要猜。
+   - 公開電話：只填店家對外公開的營業電話；行動號碼須有菜單／店家頁面佐證或店家確認，否則留空（號碼可記在內部備註）。已確認公開的行動電話：R008、R013、R043、R047（2026-12-15 使用者確認）。
    - 歇業：營運狀態改「停業」，不要刪列。
 2. 驗證（不連資料庫）：
    ```powershell
@@ -99,6 +102,7 @@ cd C:\Users\user\ndhu-food-ai
 |---|---|---|
 | `supabase/verify/verify_formal_schema.sql` | 結構、權限、RLS 政策、ETL 最小權限 | 45 項全部 OK |
 | `supabase/verify/verify_data_isolation.sql` | 公開資料與私有資料隔離（含預期公開店家清單） | 27 項全部 OK |
+| `supabase/verify/verify_p12_update.sql` | P12（2026-12-15）營業時間與電話更新後的狀態（含公開 49 店／2763 餐點）；日後資料再變動時需同步更新其期望值，或僅作為 P12 當次驗證 | 15 項全部 OK |
 | `supabase/verify/check_migration6_status.sql` | migration 6 是否套用 | 全部 OK |
 | `supabase/verify/diag_import_state.sql` | 匯入後資料與 etl_runs 狀態 | 與 ETL 端數字一致 |
 | `supabase/verify/rest_anon_check.ps1` | 以匿名 key 實際呼叫 REST | 全部 PASS（W2、W5 的 HTTP 500／55000 是預期的） |
