@@ -6,11 +6,18 @@
 --       所以這裡直接把「公開 views 的輸出」與「private 原始資料」逐項比對；
 --       「誰能不能讀」的部分則用系統目錄檢查（與 rest_anon_check.ps1 的實際 REST 結果互相印證）。
 --
--- 使用前：把下面 expected_public 清單改成「這一批你預期會公開」的店家代碼（目前策略：先公開 7 家）。
---   之後每次增量匯入，同步更新清單再執行一次。
+-- 預期公開清單 expected_public ＝ 第二階段確認版 Excel（志學店家資料_52家_P11_第二階段確認版.xlsx）dry-run 的「匯入後是否公開＝是」共 49 家（2026-12-14）。
+--   不公開：R020（已停業）、R048（價格與共鍋費用未確認）、R049（附加費與完整用餐成本未確認）——下方另有明確檢查。
+--   之後每次增量匯入，依新版 Excel 的 dry-run 結果同步更新清單再執行一次；不要為了通過而刪除這項檢查。
 -- ============================================================================
 with expected_public(code) as (
-  values ('R007'), ('R009'), ('R015'), ('R045'), ('R050'), ('R051'), ('R052')
+  values ('R001'), ('R002'), ('R003'), ('R004'), ('R005'), ('R006'), ('R007'), ('R008'),
+         ('R009'), ('R010'), ('R011'), ('R012'), ('R013'), ('R014'), ('R015'), ('R017'),
+         ('R018'), ('R019'), ('R021'), ('R022'), ('R023'), ('R024'), ('R025'), ('R026'),
+         ('R027'), ('R028'), ('R029'), ('R030'), ('R031'), ('R032'), ('R033'), ('R034'),
+         ('R035'), ('R036'), ('R037'), ('R038'), ('R039'), ('R040'), ('R041'), ('R042'),
+         ('R043'), ('R044'), ('R045'), ('R046'), ('R047'), ('R050'), ('R051'), ('R052'),
+         ('R053')
 ),
 cfg as (
   select (select value::int from private.app_config where key = 'stale_days') as stale_days,
@@ -47,6 +54,8 @@ checks(item, actual, expected) as (
   select '公開店家代碼＝預期清單',
          coalesce((select string_agg(code, ',' order by code) from vis), ''),
          coalesce((select string_agg(code, ',' order by code) from expected_public), '')
+  union all select '明確不公開的店家 R020／R048／R049 出現在公開 view 的數量 (0)',
+         (select count(*) from vis where code in ('R020', 'R048', 'R049'))::text, '0'
   union all select '公開店家都是營運中 (非營運中出現數 0)',
          (select count(*) from vis v join private.restaurants p using (restaurant_id) where p.lifecycle <> 'active')::text, '0'
   union all select '公開店家營運確認日期缺漏／未來／超過 180 天 (0)',
@@ -76,10 +85,17 @@ checks(item, actual, expected) as (
   union all select '公開營業時間列數＝公開店家的營業時間列數',
          (select count(*) from api.v_business_hours)::text,
          (select count(*) from private.business_hours b where b.restaurant_id in (select restaurant_id from vis))::text
-  union all select '公開來源都被公開店家或公開餐點引用 (多餘 0)',
+  -- 公開來源的合法引用有三種：公開店家的資料來源（source_id）、公開店家的營業時間來源（hours_source_id，migration 6）、公開餐點的來源。
+  -- 只被不公開店家引用、或完全沒被引用的來源，不得出現在 v_sources_public。
+  union all select '公開來源都被公開店家（資料來源或營業時間來源）或公開餐點引用 (多餘 0)',
          (select count(*) from api.v_sources_public s
-           where not exists (select 1 from vis v where v.source_id = s.source_id)
+           where not exists (select 1 from vis v where v.source_id = s.source_id or v.hours_source_id = s.source_id)
              and not exists (select 1 from api.v_menu_items m where m.source_id = s.source_id))::text, '0'
+  union all select '公開店家與公開餐點引用的來源（含營業時間來源）都已公開 (缺漏 0)',
+         (select count(*) from (
+            select source_id from vis union select hours_source_id from vis where hours_source_id is not null
+            union select source_id from api.v_menu_items) r(sid)
+           where r.sid is not null and r.sid not in (select source_id from api.v_sources_public))::text, '0'
   union all select '不公開店家的代碼出現在公開店家 view (0)',
          (select count(*) from vis v where v.code in (select code from hidden))::text, '0'
   -- ④ 內部資料

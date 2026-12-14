@@ -79,7 +79,7 @@ describe('AI 額度計數（SQL）', () => {
     const v = readFileSync(join(here, '..', 'verify', 'verify_formal_schema.sql'), 'utf8')
     const bad = (await db.query(v)).rows.filter((r) => r.result !== 'OK')
     assert.deepEqual(bad, [])
-    const iso = readFileSync(join(here, '..', 'verify', 'verify_data_isolation.sql'), 'utf8').replace(/values \('R007'\)[^)]*\)(, \('R\d+'\))*/, "values ('R999')")
+    const iso = readFileSync(join(here, '..', 'verify', 'verify_data_isolation.sql'), 'utf8').replace(/values \('R\d+'\)(,\s*\('R\d+'\))*/, "values ('R999')")
     const bad2 = (await db.query(iso)).rows.filter((r) => r.result !== 'OK').map((r) => r.item)
     assert.deepEqual(bad2.filter((i) => !i.includes('預期清單')), [])   // 沒有資料時只有「預期清單」一項不同（刻意設成不存在的代碼）
   })

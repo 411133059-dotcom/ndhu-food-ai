@@ -51,7 +51,7 @@ async function fresh() {
   return db
 }
 const run = async (db, codes = ['R100']) => {
-  const sql = sqlTpl.replace(/values \('R007'\)[^)]*\)(, \('R\d+'\))*/, 'values ' + codes.map((c) => `('${c}')`).join(', '))
+  const sql = sqlTpl.replace(/values \('R\d+'\)(,\s*\('R\d+'\))*/, 'values ' + codes.map((c) => `('${c}')`).join(', '))
   return (await db.query(sql)).rows
 }
 const bad = (rows) => rows.filter((r) => r.result !== 'OK').map((r) => r.item)
@@ -68,6 +68,24 @@ describe('資料隔離驗證 SQL', () => {
     assert.deepEqual(items.map((i) => i.code), ['R100-M001', 'R100-M002', 'R100-M004'])    // 停售、其他店的餐點都不公開
     assert.equal(items.find((i) => i.code === 'R100-M002').price_is_stale, true)             // 過期價格會公開但標示過期
   })
+  test('R020／R048／R049 不得公開：即使把它們放進預期清單也必須 MISMATCH；不在清單則一律 OK', async () => {
+    for (const code of ['R020', 'R048', 'R049']) {
+      const db = await fresh()
+      await db.exec(`update private.restaurants set code = '${code}' where code = 'R100'; update private.menu_items set code = replace(code, 'R100', '${code}') where code like 'R100-%'`)
+      const rows = await run(db, [code])           // 預期清單同意公開，也必須被「明確不公開」檢查抓到
+      assert.ok(bad(rows).some((i) => i.includes('R020／R048／R049')), code)
+      assert.ok(!bad(rows).some((i) => i.includes('預期清單')), code)
+    }
+    const ok = await run(await fresh())
+    assert.ok(!bad(ok).some((i) => i.includes('R020／R048／R049')))
+  })
+  test('隨附的預期清單：49 家、不含 R020／R048／R049、代碼不重複', () => {
+    const m = sqlTpl.match(/values \('R\d+'\)(,\s*\('R\d+'\))*/)[0]
+    const codes = [...m.matchAll(/R\d+/g)].map((x) => x[0])
+    assert.equal(codes.length, 49); assert.equal(new Set(codes).size, 49)
+    for (const c of ['R020', 'R048', 'R049']) assert.ok(!codes.includes(c), c)
+    for (const c of ['R007', 'R009', 'R015', 'R045', 'R050', 'R051', 'R052', 'R035', 'R005', 'R042']) assert.ok(codes.includes(c), c)
+  })
   test('預期清單與實際公開不同 → MISMATCH', async () => {
     const db = await fresh()
     assert.ok(bad(await run(db, ['R100', 'R200'])).some((i) => i.includes('預期清單')))
@@ -81,6 +99,39 @@ describe('資料隔離驗證 SQL', () => {
     const db = await fresh()
     await db.exec(`update private.data_sources set public_label = 'https://internal.example/ref-secret'`)
     assert.ok(bad(await run(db)).some((i) => i.includes('內部備註')))
+  })
+  const VIEW_COLS = 'select s.source_id, s.source_type, s.public_label, s.retrieved_on from private.data_sources s'
+  const withHoursSource = async () => {
+    const db = await fresh()
+    await db.exec(`
+      insert into private.data_sources (code, source_type, public_label, retrieved_on) values ('S002', '其他', 'Google Maps 營業時間來源', ${T});
+      update private.restaurants set hours_source_id = (select source_id from private.data_sources where code = 'S002') where code = 'R100';
+      insert into private.data_sources (code, source_type, public_label, retrieved_on) values ('S003', '其他', '完全沒被引用的來源', ${T});
+      insert into private.data_sources (code, source_type, public_label, retrieved_on) values ('S004', '其他', '只被不公開店家引用的來源', ${T});
+      update private.restaurants set hours_source_id = (select source_id from private.data_sources where code = 'S004') where code = 'R200';
+    `)
+    return db
+  }
+  test('營業時間來源（hours_source_id）是合法的公開來源：只被它引用的來源公開且驗證全部 OK；沒被引用或只被不公開店家引用的來源不公開', async () => {
+    const db = await withHoursSource()
+    const pub = (await db.query('select public_label from api.v_sources_public order by public_label')).rows.map((r) => r.public_label)
+    assert.deepEqual(pub, ['Google Maps 營業時間來源', '公開來源'])
+    assert.deepEqual(bad(await run(db)), [])
+  })
+  test('來源洩漏：沒被引用、或只被不公開店家引用的來源出現在 v_sources_public → 被抓到（多餘）', async () => {
+    for (const where of ["s.public_label = '完全沒被引用的來源'", "s.public_label = '只被不公開店家引用的來源'", 'true']) {
+      const db = await withHoursSource()
+      await db.exec(`create or replace view api.v_sources_public as ${VIEW_COLS} where s.public_label in ('公開來源', 'Google Maps 營業時間來源') or ${where}`)
+      assert.ok(bad(await run(db)).some((i) => i.includes('多餘')), where)
+    }
+  })
+  test('來源遺漏：公開店家的營業時間來源或資料來源沒有公開 → 被抓到（缺漏）', async () => {
+    let db = await withHoursSource()
+    await db.exec(`create or replace view api.v_sources_public as ${VIEW_COLS} where s.public_label = '公開來源'`)           // 舊定義：漏了營業時間來源
+    assert.ok(bad(await run(db)).some((i) => i.includes('缺漏')))
+    db = await withHoursSource()
+    await db.exec(`create or replace view api.v_sources_public as ${VIEW_COLS} where s.public_label = 'Google Maps 營業時間來源'`)           // 漏了資料來源
+    assert.ok(bad(await run(db)).some((i) => i.includes('缺漏')))
   })
   test('權限過寬：anon 成為 api_owner 成員、anon 可在 api 建立物件、api_owner 可寫 private → 各自被抓到', async () => {
     let db = await fresh(); await db.exec('grant api_owner to anon')
