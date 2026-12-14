@@ -46,6 +46,15 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
 ```
 只能放 publishable key；程式偵測到 secret／service_role key 會拒絕執行。不要設定 `VITE_AI_ENABLED`（Gemini 保持關閉）。
 
+### 真實瀏覽器輸入測試（手動；需要 Chrome）
+文字輸入（中文注音 IME 組字、貼上、刪除、游標、Enter 送出）改動後，請在真實瀏覽器驗證：
+```powershell
+cd C:\Users\user\ndhu-food-ai\web
+npm run build
+npx vite preview --port 4173        # 另開一個視窗執行；測完用 Ctrl+C 停止
+node e2e\ime-input.mjs              # 桌面；手機版加參數 mobile；預期 30/30 PASS
+```
+
 ## 3. 日常維護：更新店家資料
 
 資料只經 Excel → ETL → Supabase，**不要在 Supabase Dashboard 直接改資料表**（會與 Excel 產生衝突）。

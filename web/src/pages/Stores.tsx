@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, SlidersHorizontal } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { DISH_KINDS, STORE_TYPES } from '../lib/categories'
@@ -10,6 +10,11 @@ import { useData } from '../state/DataContext'
 import type { BudgetMode, StoreType } from '../types'
 
 const BUDGET_PRESETS = [80, 100, 150, 200]
+
+/** 自訂預算輸入框顯示的文字：只有「不是快速按鈕金額」的預算才放進輸入框。 */
+function customBudgetText(amount: number | undefined): string {
+  return amount !== undefined && !BUDGET_PRESETS.includes(amount) ? String(amount) : ''
+}
 
 function read(p: URLSearchParams): SearchFilters {
   const f = emptyFilters()
@@ -30,10 +35,21 @@ export function Stores() {
   const [open, setOpen] = useState(false)
   const f = useMemo(() => read(params), [params])
 
+  // 輸入框的文字放在本機 state，不直接綁網址：網址更新（含 React Router 的轉場更新）會讓受控輸入框的值落後，
+  // 中文輸入法選字中途被重設，造成注音殘留或文字消失。網址只在輸入完成（非 IME 組字中）時同步。
+  const [qText, setQText] = useState(f.q)
+  const [budgetText, setBudgetText] = useState(customBudgetText(f.budget?.amount))
+  const composing = useRef(false)
+  const lastQ = useRef(f.q)
+  const lastBudget = useRef(f.budget?.amount ?? null)
+  useEffect(() => {   // 網址被外部改變（上一頁、從首頁帶入搜尋、重設）時，才覆蓋本機文字
+    if (f.q !== lastQ.current) { lastQ.current = f.q; if (!composing.current) setQText(f.q) }
+    const b = f.budget?.amount ?? null
+    if (b !== lastBudget.current) { lastBudget.current = b; setBudgetText(customBudgetText(b ?? undefined)) }
+  }, [f.q, f.budget?.amount])
+
   function update(mut: (n: URLSearchParams) => void) {
-    const n = new URLSearchParams(params)
-    mut(n)
-    setParams(n, { replace: true })
+    setParams((prev) => { const n = new URLSearchParams(prev); mut(n); return n }, { replace: true })
   }
   const toggleMulti = (key: string, v: string) => update((n) => {
     const cur = n.getAll(key)
@@ -41,6 +57,16 @@ export function Stores() {
     ;(cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v]).forEach((x) => n.append(key, x))
   })
   const setBudget = (amt: number | null) => update((n) => { if (amt) n.set('budget', String(amt)); else { n.delete('budget'); n.delete('mode') } })
+  function commitQ(v: string) {
+    lastQ.current = v
+    update((n) => { if (v) n.set('q', v); else n.delete('q') })
+  }
+  function onBudgetInput(v: string) {
+    setBudgetText(v)
+    const amt = Number(v) > 0 ? Math.floor(Number(v)) : null
+    lastBudget.current = amt
+    setBudget(amt)
+  }
 
   const results = useMemo(() => (idx ? searchStores(idx, f, taipeiTime()) : []), [idx, f])
   const active = params.toString() !== ''
@@ -56,7 +82,7 @@ export function Stores() {
       <section className="card filters" aria-label="搜尋與篩選">
         <div className="field">
           <label htmlFor="q">搜尋店家或餐點</label>
-          <input id="q" type="search" value={f.q} onChange={(e) => update((n) => { if (e.target.value) n.set('q', e.target.value); else n.delete('q') })} placeholder="店名、餐點、料理風格…（可用空白分隔多個關鍵字）" />
+          <input id="q" type="search" value={qText} onChange={(e) => { setQText(e.target.value); if (!composing.current) commitQ(e.target.value) }} onCompositionStart={() => { composing.current = true }} onCompositionEnd={(e) => { composing.current = false; setQText(e.currentTarget.value); commitQ(e.currentTarget.value) }} placeholder="店名、餐點、料理風格…（可用空白分隔多個關鍵字）" />
         </div>
 
         <button type="button" className="filter-toggle btn" aria-expanded={open} aria-controls="filter-body" onClick={() => setOpen((v) => !v)}>
@@ -72,7 +98,7 @@ export function Stores() {
             ))}
             <label className="inline-input">
               自訂
-              <input type="number" min={1} inputMode="numeric" value={f.budget && !BUDGET_PRESETS.includes(f.budget.amount) ? f.budget.amount : ''} placeholder="元" onChange={(e) => setBudget(Number(e.target.value) || null)} />
+              <input type="number" min={1} inputMode="numeric" value={budgetText} placeholder="元" onChange={(e) => onBudgetInput(e.target.value)} />
             </label>
           </div>
           {f.budget && <p className="muted small">設定預算後，價格未確認或已過期的餐點不會列入結果。</p>}
